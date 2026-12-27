@@ -47,8 +47,9 @@ yarn-error.*
 google-services.json
 GoogleService-Info.plist
 *firebase-adminsdk*.json
-# social media workspace & hidden FigCraft backups
+# social media, QA reports & hidden FigCraft backups
 social/
+qa/
 design/.*.figcraft
 # local AI agent config
 .agents/

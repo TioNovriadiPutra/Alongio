@@ -1,5 +1,5 @@
-import { useCallback, useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useState } from "react";
+import { BackHandler, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import { Image } from "expo-image";
@@ -11,6 +11,7 @@ import useDiaryController, {
 } from "@src/controllers/diaryController";
 import { toDiaryDetailParam } from "@src/interfaces/diaryInterface";
 import { useAuthStore } from "@src/stores/authStore";
+import { useLoading } from "@src/stores/pageStore";
 import { colors } from "@src/styles/colors";
 import {
   AppNavigationProp,
@@ -21,6 +22,7 @@ const DiaryEntryDetail = () => {
   const [showDeleteSheet, setShowDeleteSheet] = useState(false);
 
   const uid = useAuthStore((state) => state.user?.uid ?? null);
+  const isLoading = useLoading((state) => state.show);
   const { deleteDiaryEntryService } = useDiaryController();
 
   const insets = useSafeAreaInsets();
@@ -48,6 +50,15 @@ const DiaryEntryDetail = () => {
   const handleEdit = useCallback(() => {
     nav.navigate("EditDiaryEntry", { entry });
   }, [entry, nav]);
+
+  useEffect(() => {
+    if (!showDeleteSheet) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (!isLoading) setShowDeleteSheet(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [isLoading, showDeleteSheet]);
 
   const handleConfirmDelete = useCallback(() => {
     deleteDiaryEntryService(

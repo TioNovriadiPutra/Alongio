@@ -233,7 +233,7 @@ const LittleSparks = () => {
   ]);
 
   const handleOpenCoupleInvite = useCallback(() => {
-    nav.navigate("MainApp", { screen: "Us" });
+    nav.popTo("MainApp", { screen: "Us" });
   }, [nav]);
 
   const handleOpenSparkList = useCallback(() => {

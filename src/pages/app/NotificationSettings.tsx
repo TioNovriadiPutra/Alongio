@@ -88,13 +88,13 @@ const NotificationSettings = () => {
 
   const handleToggle = useCallback(
     (key: PreferenceKey) => {
-      setPreferences((prev) => {
-        const next = { ...prev, [key]: !prev[key] };
-        updateNotificationsService(next);
-        return next;
+      const next = { ...preferences, [key]: !preferences[key] };
+      setPreferences(next);
+      updateNotificationsService(next, () => {
+        setPreferences(savedPreferences ?? DEFAULT_NOTIFICATION_PREFERENCES);
       });
     },
-    [updateNotificationsService],
+    [preferences, savedPreferences, updateNotificationsService],
   );
 
   const handleOpenDeviceSettings = useCallback(() => {

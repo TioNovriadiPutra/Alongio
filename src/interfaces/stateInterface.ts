@@ -2,6 +2,7 @@ import type { User } from "@react-native-firebase/auth";
 
 export type LoadingStateType = {
   show: boolean;
+  pendingCount: number;
   showLoading: () => void;
   hideLoading: () => void;
 };
@@ -55,10 +56,11 @@ export type AuthStateType = {
   user: User | null;
   profile: UserProfile | null;
   isReady: boolean;
+  readyUid: string | null;
   isChecking: boolean;
   setUser: (user: User | null) => void;
   setProfile: (profile: UserProfile | null) => void;
   setChecking: (val: boolean) => void;
-  setReady: (val: boolean) => Promise<void>;
+  setReady: (val: boolean, uid?: string | null) => Promise<void>;
   hydrateReady: () => Promise<void>;
 };

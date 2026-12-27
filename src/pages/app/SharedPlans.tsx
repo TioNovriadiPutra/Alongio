@@ -58,11 +58,11 @@ const SharedPlans = () => {
   }, [nav]);
 
   const handleOpenSharedRoutines = useCallback(() => {
-    nav.navigate("MainApp", { screen: "Plans", params: { tab: "routines" } });
+    nav.popTo("MainApp", { screen: "Plans", params: { tab: "routines" } });
   }, [nav]);
 
   const handleOpenTinyPlanner = useCallback(() => {
-    nav.navigate("MainApp", { screen: "Plans", params: { tab: "agenda" } });
+    nav.popTo("MainApp", { screen: "Plans", params: { tab: "agenda" } });
   }, [nav]);
 
   return (

@@ -147,6 +147,10 @@ export type AppStackParamList = {
           id: string;
           visibility: VisibilityOptionValue;
         };
+        sourceDailySpark?: {
+          dateKey: string;
+          mode: SparkSpaceTab;
+        };
       }
     | undefined;
   DiaryEntryDetail: {

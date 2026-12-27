@@ -467,7 +467,15 @@ async function resolveMonthlyLimitForUser(uid: string): Promise<number> {
     typeof profile?.coupleId === "string" ? profile.coupleId.trim() : "";
   if (coupleId) {
     const coupleSnap = await adminDb.collection("couples").doc(coupleId).get();
-    if (coupleSnap.exists && coupleSnap.data()?.isPlus === true) {
+    const coupleData = coupleSnap.exists ? coupleSnap.data() : undefined;
+    const memberUids = Array.isArray(coupleData?.memberUids)
+      ? coupleData.memberUids
+      : [];
+    if (
+      coupleData?.status === "active" &&
+      memberUids.includes(uid) &&
+      coupleData?.isPlus === true
+    ) {
       return env.gemini.plusMonthlyLimit;
     }
   }

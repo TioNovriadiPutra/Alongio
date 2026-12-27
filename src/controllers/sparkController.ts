@@ -26,6 +26,7 @@ import {
   ToggleSparkOptionLikeInput,
   toSparkDateKey,
   toSparkMonthKey,
+  toUtcSparkMonthKey,
   UpdateSparkItemInput,
   UpdateSparkItemStatusInput,
 } from "@src/interfaces/sparkInterface";
@@ -41,6 +42,7 @@ import {
   getSparkItems,
   getSparkMagicUsage,
   incrementSparkMagicUsage,
+  markDailySparkSavedToDiary,
   migratePendingCoupleSpark,
   reactToDailySparkAnswer,
   reactToSparkItem,
@@ -101,6 +103,12 @@ const RATE_LIMIT_MESSAGE = "Too many actions, please try again later.";
 let sparkTapTimestamps: number[] = [];
 let sparkTapBlockedUntil = 0;
 let lastRateLimitToastAt = 0;
+
+export const resetSparkTapRateLimit = () => {
+  sparkTapTimestamps = [];
+  sparkTapBlockedUntil = 0;
+  lastRateLimitToastAt = 0;
+};
 
 // shortcut: client-side in-memory rate limit resets on app restart; enforce server-side if moved behind a backend
 const allowSparkTapAction = (now = Date.now()): boolean => {
@@ -391,7 +399,7 @@ export function useSparkArchive(mode: SparkSpaceTab) {
 
 export function useSparkMagicUsage() {
   const uid = useAuthStore((state) => state.user?.uid ?? null);
-  const monthKey = toSparkMonthKey();
+  const monthKey = toUtcSparkMonthKey();
 
   const query = useQuery<SparkMagicUsage>({
     queryKey: sparkMagicUsageKey(uid, monthKey),
@@ -447,15 +455,21 @@ function useSparkController() {
 
   const createSparkItemMutation = useMutation({
     mutationKey: ["createSparkItem"],
-    mutationFn: (body: CreateSparkItemInput) =>
+    mutationFn: ({ body }: { body: CreateSparkItemInput; silent?: boolean }) =>
       createSparkItem(body, activeCoupleIdRef.current),
-    onSuccess: (response) => {
+    onSuccess: (response, variables) => {
       void queryClient.invalidateQueries({
         queryKey: sparkItemsKey(uid, activeCoupleIdRef.current),
       });
-      showToast("success", response.message);
+      if (!variables.silent) {
+        showToast("success", response.message);
+      }
     },
-    onError: (error) => showToast("failed", error.message),
+    onError: (error, variables) => {
+      if (!variables.silent) {
+        showToast("failed", error.message);
+      }
+    },
   });
 
   const updateSparkItemMutation = useMutation({
@@ -625,7 +639,7 @@ function useSparkController() {
             ? (err as { code?: string; usage?: SparkMagicUsage })
             : null;
         if (errObj?.code === "QUOTA_EXCEEDED") {
-          const monthKey = errObj.usage?.monthKey ?? toSparkMonthKey();
+          const monthKey = errObj.usage?.monthKey ?? toUtcSparkMonthKey();
           queryClient.setQueryData(
             sparkMagicUsageKey(uid, monthKey),
             errObj.usage ?? { monthKey, usedCount: 3, limit: 3 },
@@ -651,9 +665,39 @@ function useSparkController() {
       body: CreateSparkItemInput,
       onSuccess?: (item?: SparkItem) => void,
     ) =>
-      createSparkItemMutation.mutate(body, {
-        onSuccess: (response) => onSuccess?.(response.data ?? undefined),
+      createSparkItemMutation.mutate(
+        { body },
+        {
+          onSuccess: (response) => onSuccess?.(response.data ?? undefined),
+        },
+      ),
+    createSparkItemAsync: (
+      body: CreateSparkItemInput,
+      options?: { silent?: boolean },
+    ) =>
+      createSparkItemMutation.mutateAsync({
+        body,
+        silent: options?.silent,
       }),
+    markDailySparkSavedToDiaryService: (
+      dateKey: string,
+      mode: SparkSpaceTab,
+      diaryId: string,
+    ) => {
+      void markDailySparkSavedToDiary(
+        dateKey,
+        mode,
+        diaryId,
+        activeCoupleIdRef.current,
+      ).then(() => {
+        void queryClient.invalidateQueries({
+          queryKey: dailySparkKey(uid, activeCoupleIdRef.current, mode, dateKey),
+        });
+        void queryClient.invalidateQueries({
+          queryKey: sparkArchiveKey(uid, activeCoupleIdRef.current, mode),
+        });
+      });
+    },
     isCreatingSparkItem: createSparkItemMutation.isPending,
     updateSparkItemService: (
       body: UpdateSparkItemInput,

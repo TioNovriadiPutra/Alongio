@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Keyboard,
+  KeyboardAvoidingView,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -163,7 +165,9 @@ const SparkMagic = () => {
   const { remaining } = useSparkMagicUsage();
   const {
     generateSparkMagicService,
+    isGeneratingSparkMagic,
     createSparkItemService,
+    createSparkItemAsync,
     isCreatingSparkItem,
   } = useSparkController();
 
@@ -226,7 +230,11 @@ const SparkMagic = () => {
   const triggerGeneration = useCallback(
     (data: SparkMagicFormValues) => {
       Keyboard.dismiss();
-      if (remaining <= 0) return;
+      if (isGeneratingSparkMagic) return;
+      if (remaining <= 0) {
+        setPhase("composer");
+        return;
+      }
       setPhase("loading");
       setSavedIndices([]);
       setSavedQuestion(false);
@@ -266,12 +274,17 @@ const SparkMagic = () => {
               );
               return;
             }
-            if (errObj?.code === "RATE_LIMITED") {
+            if (
+              errObj?.code === "RATE_LIMITED" ||
+              errObj?.code === "UNAUTHORIZED" ||
+              errObj?.code === "EMAIL_UNVERIFIED" ||
+              errObj?.code === "SERVICE_BUSY"
+            ) {
               setPhase("composer");
               showToast(
                 "failed",
                 errObj.message ||
-                  "Too many requests. Please wait a minute before trying again.",
+                  "Couldn't spark ideas just now. Please try again.",
               );
               return;
             }
@@ -283,6 +296,7 @@ const SparkMagic = () => {
     [
       contextHint,
       generateSparkMagicService,
+      isGeneratingSparkMagic,
       mode,
       remaining,
       kind,
@@ -352,22 +366,49 @@ const SparkMagic = () => {
       return;
     }
 
-    ideas.forEach((idea, idx) => {
-      if (savedIndices.includes(idx)) return;
-      createSparkItemService(
-        {
-          title: idea.title,
-          category: idea.category,
-          notes: `${idea.description} (${idea.duration})`,
-          visibility: "Personal",
-        },
-        () => {
-          setSavedIndices((prev) => [...prev, idx]);
-        },
-      );
+    const pendingEntries = ideas
+      .map((idea, idx) => ({ idea, idx }))
+      .filter(({ idx }) => !savedIndices.includes(idx));
+    if (pendingEntries.length === 0) return;
+
+    void Promise.allSettled(
+      pendingEntries.map(({ idea, idx }) =>
+        createSparkItemAsync(
+          {
+            title: idea.title,
+            category: idea.category,
+            notes: `${idea.description} (${idea.duration})`,
+            visibility: "Personal",
+          },
+          { silent: true },
+        ).then(() => idx),
+      ),
+    ).then((outcomes) => {
+      const succeeded = outcomes
+        .filter((o): o is PromiseFulfilledResult<number> => o.status === "fulfilled")
+        .map((o) => o.value);
+      if (succeeded.length > 0) {
+        setSavedIndices((prev) => Array.from(new Set([...prev, ...succeeded])));
+      }
+      if (succeeded.length === pendingEntries.length) {
+        showToast(
+          "success",
+          succeeded.length === 1
+            ? "Spark saved!"
+            : `${succeeded.length} sparks saved!`,
+        );
+      } else if (succeeded.length > 0) {
+        showToast(
+          "info",
+          `Saved ${succeeded.length} of ${pendingEntries.length} sparks.`,
+        );
+      } else {
+        showToast("failed", "Couldn't save your spark ideas. Please try again.");
+      }
     });
   }, [
     activeStarter,
+    createSparkItemAsync,
     createSparkItemService,
     isCreatingSparkItem,
     isShared,
@@ -375,6 +416,7 @@ const SparkMagic = () => {
     promptValue,
     result?.ideas,
     savedIndices,
+    showToast,
   ]);
 
   const handleSaveCustomQuestion = useCallback(() => {
@@ -440,6 +482,7 @@ const SparkMagic = () => {
     <PressableScale
       scaleTo={0.95}
       haptic
+      disabled={isGeneratingSparkMagic}
       style={styles.newPill}
       onPress={handleSubmit(triggerGeneration)}
       accessibilityRole="button"
@@ -452,7 +495,10 @@ const SparkMagic = () => {
   ) : undefined;
 
   return (
-    <View style={[styles.screen, { paddingTop: Math.max(insets.top, 48) }]}>
+    <KeyboardAvoidingView
+      style={[styles.screen, { paddingTop: Math.max(insets.top, 48) }]}
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
+    >
       <ScreenHeader title="Spark Magic" right={headerRight} />
 
       <ScrollView
@@ -694,6 +740,7 @@ const SparkMagic = () => {
               <PressableScale
                 scaleTo={0.97}
                 haptic
+                disabled={isGeneratingSparkMagic}
                 style={styles.primaryInkBtn}
                 onPress={handleSubmit(triggerGeneration)}
                 accessibilityRole="button"
@@ -1155,6 +1202,7 @@ const SparkMagic = () => {
             <PressableScale
               scaleTo={0.97}
               haptic
+              disabled={isGeneratingSparkMagic}
               style={styles.primaryInkBtn}
               onPress={handleSubmit(triggerGeneration)}
               accessibilityRole="button"
@@ -1181,7 +1229,7 @@ const SparkMagic = () => {
           </>
         )}
       </ScrollView>
-    </View>
+    </KeyboardAvoidingView>
   );
 };
 

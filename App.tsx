@@ -7,7 +7,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient } from "@src/utils/queryClient";
 import { Toast } from "@src/components/custom";
-import { useAuthStore } from "@src/stores/authStore";
+import { LEGACY_READY_UID, useAuthStore } from "@src/stores/authStore";
 import { useCallback, useEffect } from "react";
 import { onAuthStateChanged } from "@react-native-firebase/auth";
 import { firebaseAuth } from "@src/utils/firebase";
@@ -35,18 +35,33 @@ const App = () => {
     let storageResolved = false;
 
     const finishIfDone = () => {
-      if (authResolved && storageResolved) {
-        authState.setChecking(false);
+      if (!authResolved || !storageResolved) return;
+      const { user, readyUid, setReady, setChecking } = useAuthStore.getState();
+      if (readyUid === LEGACY_READY_UID) {
+        if (user?.emailVerified) {
+          void setReady(true, user.uid);
+        } else {
+          void setReady(false);
+        }
       }
+      setChecking(false);
     };
 
-    authState.hydrateReady().finally(() => {
-      storageResolved = true;
-      finishIfDone();
-    });
+    useAuthStore
+      .getState()
+      .hydrateReady()
+      .catch(() => null)
+      .finally(() => {
+        storageResolved = true;
+        finishIfDone();
+      });
 
     const unsubscribe = onAuthStateChanged(firebaseAuth, (firebaseUser) => {
-      authState.setUser(firebaseUser);
+      const store = useAuthStore.getState();
+      store.setUser(firebaseUser);
+      if (!firebaseUser) {
+        void store.setReady(false);
+      }
 
       authResolved = true;
 
@@ -66,7 +81,10 @@ const App = () => {
 
   if (!appReady) return null;
 
-  const isLoggedIn = Boolean(authState.user) && authState.isReady;
+  const isLoggedIn =
+    Boolean(authState.user?.emailVerified) &&
+    authState.readyUid !== null &&
+    authState.readyUid === authState.user?.uid;
 
   return (
     <GestureHandlerRootView

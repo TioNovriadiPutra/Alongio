@@ -180,6 +180,7 @@ const DiaryForm = ({
 
   useEffect(() => {
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (isLoading) return true;
       if (activeSheet) {
         setActiveSheet(null);
         return true;
@@ -193,7 +194,7 @@ const DiaryForm = ({
     });
 
     return () => sub.remove();
-  }, [activeSheet, hasDraftChanges]);
+  }, [activeSheet, hasDraftChanges, isLoading]);
 
   const privacyHint = isShared
     ? `${partnerFirstName} can see this entry${hasPhoto ? " and its photo" : ""} when you save.`
@@ -232,7 +233,7 @@ const DiaryForm = ({
   return (
     <KeyboardAvoidingView
       style={styles.screen}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
     >
       <View
         style={[

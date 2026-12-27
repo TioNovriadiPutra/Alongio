@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AppState } from "react-native";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { DiaryMoodValue } from "@src/components/custom/DiaryMoodGlyph";
@@ -75,10 +76,8 @@ export function useDiaryEntries(options?: { live?: boolean }) {
     const unsubscribe = subscribeDiaryEntries(
       uid,
       activeCoupleId,
-      (entries, fromCache) => {
-        if (liveErrorRef.current && fromCache) return;
-        liveErrorRef.current = false;
-        setLiveError(false);
+      (entries) => {
+        // Keep liveError sticky once a sub-listener detaches until retry() re-subscribes.
         queryClient.setQueryData(diaryEntriesKey(uid, activeCoupleId), entries);
       },
       () => {
@@ -119,13 +118,23 @@ export function useTodayDailyMood(options?: { live?: boolean }) {
   const queryClient = useQueryClient();
   const isLive = Boolean(options?.live);
 
-  // Refresh the date key on focus so a session kept open past midnight rolls over cleanly.
+  // Refresh the date key on focus and foreground resume so a session kept open past midnight rolls over cleanly.
   useFocusEffect(
     useCallback(() => {
       const nextKey = toDiaryDateKey();
       setTodayKey((prev) => (prev === nextKey ? prev : nextKey));
     }, []),
   );
+
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") {
+        const nextKey = toDiaryDateKey();
+        setTodayKey((prev) => (prev === nextKey ? prev : nextKey));
+      }
+    });
+    return () => sub.remove();
+  }, []);
 
   const query = useQuery<DailyMoodRecord | null>({
     queryKey: dailyMoodKey(uid, todayKey),
@@ -163,26 +172,39 @@ function useDiaryController() {
   const activeCoupleId = isConnected ? coupleId : null;
   const activeCoupleIdRef = useRef<string | null>(activeCoupleId);
   activeCoupleIdRef.current = activeCoupleId;
-  const deleteBeforeNavigateRef = useRef<(() => void) | null>(null);
-  const moodSavedCallbackRef = useRef<(() => void) | null>(null);
 
   const createDiaryEntryMutation = useMutation({
     mutationKey: ["createDiaryEntry"],
-    mutationFn: (body: CreateDiaryEntryInput) =>
-      createDiaryEntry(body, activeCoupleIdRef.current, username),
+    mutationFn: ({
+      body,
+    }: {
+      body: CreateDiaryEntryInput;
+      onCreated?: (entryId?: string) => void;
+    }) => createDiaryEntry(body, activeCoupleIdRef.current, username),
     onMutate: showLoading,
     onSettled: hideLoading,
-    onSuccess: (_response, variables) => {
+    onSuccess: (response, variables) => {
       void queryClient.invalidateQueries({
         queryKey: diaryEntriesKey(uid, activeCoupleIdRef.current),
       });
-      nav.navigate("HeartDiary", {
-        tab: variables.visibility === "Shared" ? "shared" : "personal",
+      variables.onCreated?.(response.data?.id);
+      const heartDiaryParams = {
+        tab: (variables.body.visibility === "Shared" ? "shared" : "personal") as
+          | "shared"
+          | "personal",
         feedback: {
-          kind: "created",
-          visibility: variables.visibility,
+          kind: "created" as const,
+          visibility: variables.body.visibility,
         },
-      });
+      };
+      const hasHeartDiaryInStack = nav
+        .getState()
+        .routes.some((route) => String(route.name) === "HeartDiary");
+      if (hasHeartDiaryInStack) {
+        nav.popTo("HeartDiary", heartDiaryParams);
+      } else {
+        nav.replace("HeartDiary", heartDiaryParams);
+      }
     },
     onError: (error) => showToast("failed", error.message),
   });
@@ -212,7 +234,7 @@ function useDiaryController() {
       void queryClient.invalidateQueries({
         queryKey: diaryEntriesKey(uid, activeCoupleIdRef.current),
       });
-      nav.navigate("HeartDiary", {
+      nav.popTo("HeartDiary", {
         tab: data.visibility === "Shared" ? "shared" : "personal",
         feedback: {
           kind: "updated",
@@ -225,30 +247,31 @@ function useDiaryController() {
 
   const deleteDiaryEntryMutation = useMutation({
     mutationKey: ["deleteDiaryEntry"],
-    mutationFn: (body: DeleteDiaryEntryInput) =>
-      deleteDiaryEntry(body, activeCoupleIdRef.current),
+    mutationFn: ({
+      body,
+    }: {
+      body: DeleteDiaryEntryInput;
+      onBeforeNavigate?: () => void;
+    }) => deleteDiaryEntry(body, activeCoupleIdRef.current),
     onMutate: showLoading,
     onSettled: hideLoading,
-    onSuccess: (_response, variables) => {
+    onSuccess: (_response, { body, onBeforeNavigate }) => {
       const key = diaryEntriesKey(uid, activeCoupleIdRef.current);
       queryClient.setQueryData<DiaryEntry[]>(key, (current) =>
         current?.filter(
-          (item) =>
-            !(item.id === variables.id && item.visibility === variables.visibility),
+          (item) => !(item.id === body.id && item.visibility === body.visibility),
         ),
       );
-      deleteBeforeNavigateRef.current?.();
-      deleteBeforeNavigateRef.current = null;
-      nav.navigate("HeartDiary", {
-        tab: variables.visibility === "Shared" ? "shared" : "personal",
+      onBeforeNavigate?.();
+      nav.popTo("HeartDiary", {
+        tab: body.visibility === "Shared" ? "shared" : "personal",
         feedback: {
           kind: "deleted",
-          visibility: variables.visibility,
+          visibility: body.visibility,
         },
       });
     },
     onError: (error) => {
-      deleteBeforeNavigateRef.current = null;
       showToast("failed", error.message);
     },
   });
@@ -261,10 +284,11 @@ function useDiaryController() {
     }: {
       mood: DiaryMoodValue;
       dateKey: string;
+      onSaved?: () => void;
     }) => saveDailyMood(mood, dateKey),
     onMutate: showLoading,
     onSettled: hideLoading,
-    onSuccess: (_response, { mood, dateKey }) => {
+    onSuccess: (_response, { mood, dateKey, onSaved }) => {
       const nextRecord: DailyMoodRecord = {
         dateKey,
         mood,
@@ -274,11 +298,9 @@ function useDiaryController() {
         dailyMoodKey(uid, dateKey),
         () => nextRecord,
       );
-      moodSavedCallbackRef.current?.();
-      moodSavedCallbackRef.current = null;
+      onSaved?.();
     },
     onError: (error) => {
-      moodSavedCallbackRef.current = null;
       showToast("failed", error.message);
     },
   });
@@ -287,27 +309,33 @@ function useDiaryController() {
     createDiaryEntryService: (
       body: CreateDiaryEntryInput,
       onCreated?: (entryId?: string) => void,
-    ) =>
-      createDiaryEntryMutation.mutate(body, {
-        onSuccess: (response) => onCreated?.(response.data?.id),
-      }),
-    updateDiaryEntryService: (body: UpdateDiaryEntryInput) =>
-      updateDiaryEntryMutation.mutate(body),
+    ) => {
+      if (createDiaryEntryMutation.isPending) return;
+      createDiaryEntryMutation.mutate({ body, onCreated });
+    },
+    updateDiaryEntryService: (body: UpdateDiaryEntryInput) => {
+      if (updateDiaryEntryMutation.isPending) return;
+      updateDiaryEntryMutation.mutate(body);
+    },
     deleteDiaryEntryService: (
       body: DeleteDiaryEntryInput,
       options?: { onBeforeNavigate?: () => void },
     ) => {
-      deleteBeforeNavigateRef.current = options?.onBeforeNavigate ?? null;
-      deleteDiaryEntryMutation.mutate(body);
+      if (deleteDiaryEntryMutation.isPending) return;
+      deleteDiaryEntryMutation.mutate({
+        body,
+        onBeforeNavigate: options?.onBeforeNavigate,
+      });
     },
     saveDailyMoodService: (
       mood: DiaryMoodValue,
       options?: { dateKey?: string; onSaved?: () => void },
     ) => {
-      moodSavedCallbackRef.current = options?.onSaved ?? null;
+      if (saveDailyMoodMutation.isPending) return;
       saveDailyMoodMutation.mutate({
         mood,
         dateKey: options?.dateKey ?? toDiaryDateKey(),
+        onSaved: options?.onSaved,
       });
     },
   };

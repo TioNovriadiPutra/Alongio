@@ -2,7 +2,7 @@ import { StyleSheet, View } from "react-native";
 import { BottomTabBarProps } from "@react-navigation/bottom-tabs";
 import { colors } from "@src/styles/colors";
 import * as Haptics from "expo-haptics";
-import { BottomTabButton } from ".";
+import BottomTabButton from "./BottomTabButton";
 
 const CustomBottomTab = ({ state, navigation }: BottomTabBarProps) => {
   return (

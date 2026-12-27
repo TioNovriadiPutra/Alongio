@@ -101,7 +101,7 @@ const PartnerInvitation = () => {
   }, [cancelInviteService, code]);
 
   const handleBackToUs = useCallback(() => {
-    nav.navigate("MainApp", { screen: "Us" });
+    nav.popTo("MainApp", { screen: "Us" });
   }, [nav]);
 
   useEffect(() => {

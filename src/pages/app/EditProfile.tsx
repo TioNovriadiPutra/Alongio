@@ -165,7 +165,8 @@ const EditProfile = () => {
       if (
         !hasChanges ||
         allowLeaveRef.current ||
-        e.data.action.type === "NAVIGATE"
+        e.data.action.type === "NAVIGATE" ||
+        e.data.action.type === "POP_TO"
       ) {
         return;
       }
@@ -182,7 +183,7 @@ const EditProfile = () => {
 
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
         <ScrollView
           style={styles.flex}

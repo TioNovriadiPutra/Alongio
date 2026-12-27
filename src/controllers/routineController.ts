@@ -38,6 +38,7 @@ import { useAuthStore } from "@src/stores/authStore";
 import { useLoading, useTaskSync, useToast } from "@src/stores/pageStore";
 import { AppNavigationProp } from "@src/utils/navigation";
 import {
+  buildRoutineReminderFingerprint,
   cancelRoutineReminder,
   syncAllRoutineReminders,
   syncRoutineReminder,
@@ -86,7 +87,7 @@ const clearPendingCheckInsForRoutine = (routineId: string) => {
   });
 };
 
-const clearAllPendingCheckIns = () => {
+export const clearAllPendingCheckIns = () => {
   checkInTimers.forEach((timer) => clearTimeout(timer));
   checkInTimers.clear();
   checkInBaselines.clear();
@@ -196,6 +197,7 @@ export function usePlannerRoutines(options?: { live?: boolean }) {
   const [subEpoch, setSubEpoch] = useState(0);
 
   const uid = useAuthStore((state) => state.user?.uid ?? null);
+  const userMode = useAuthStore((state) => state.profile?.mode ?? "couple");
   const taskRemindersEnabled = useAuthStore(
     (state) => state.profile?.notifications.taskReminders ?? true,
   );
@@ -262,12 +264,16 @@ export function usePlannerRoutines(options?: { live?: boolean }) {
 
   useEffect(() => {
     if (!isLive || !uid || !query.data) return;
-    const syncKey = `${uid}:${activeCoupleId ?? "personal"}:${taskRemindersEnabled}`;
-    // Only bulk-resync on initial load or preference flip; individual mutations sync their own reminder.
+    const includeShared = Boolean(activeCoupleId) && userMode !== "personal";
+    const fingerprint = buildRoutineReminderFingerprint(
+      query.data,
+      includeShared,
+    );
+    const syncKey = `${uid}:${activeCoupleId ?? "personal"}:${includeShared}:${taskRemindersEnabled}:${fingerprint}`;
     if (lastBulkSyncKeyRef.current === syncKey) return;
     lastBulkSyncKeyRef.current = syncKey;
-    void syncAllRoutineReminders(query.data, taskRemindersEnabled);
-  }, [activeCoupleId, isLive, query.data, taskRemindersEnabled, uid]);
+    void syncAllRoutineReminders(query.data, taskRemindersEnabled, includeShared);
+  }, [activeCoupleId, isLive, query.data, taskRemindersEnabled, uid, userMode]);
 
   return {
     routines: query.data ?? [],
@@ -278,8 +284,12 @@ export function usePlannerRoutines(options?: { live?: boolean }) {
   };
 }
 
-export function useTogetherGrowth(options?: { live?: boolean }) {
+export function useTogetherGrowth(options?: {
+  live?: boolean;
+  autoAward?: boolean;
+}) {
   const [newlyEarned, setNewlyEarned] = useState<GrowthAchievement | null>(null);
+  const shouldAutoAward = Boolean(options?.autoAward);
 
   const queryClient = useQueryClient();
   const {
@@ -315,6 +325,7 @@ export function useTogetherGrowth(options?: { live?: boolean }) {
 
   useEffect(() => {
     if (
+      !shouldAutoAward ||
       !isConnected ||
       !coupleId ||
       !couple ||
@@ -362,6 +373,7 @@ export function useTogetherGrowth(options?: { live?: boolean }) {
     isRoutinesLoading,
     previousMonth,
     queryClient,
+    shouldAutoAward,
   ]);
 
   return {
@@ -476,6 +488,9 @@ function useRoutineController() {
 
   const isRoutineRemindersEnabled = () =>
     useAuthStore.getState().profile?.notifications.taskReminders ?? true;
+  const shouldIncludeSharedReminders = () =>
+    Boolean(activeCoupleIdRef.current) &&
+    useAuthStore.getState().profile?.mode !== "personal";
 
   const createRoutineMutation = useMutation({
     mutationKey: ["createRoutine"],
@@ -487,6 +502,7 @@ function useRoutineController() {
       if (response.data) {
         void syncRoutineReminder(response.data, {
           enabled: isRoutineRemindersEnabled(),
+          includeShared: shouldIncludeSharedReminders(),
           requestIfUndetermined: true,
         });
       }
@@ -529,15 +545,25 @@ function useRoutineController() {
           repeats: data.repeats,
           time: data.time,
           isPaused: existing?.isPaused ?? false,
+          visibility: data.visibility,
         },
         {
           enabled: isRoutineRemindersEnabled(),
+          includeShared: shouldIncludeSharedReminders(),
           requestIfUndetermined: true,
         },
       );
       queryClient.invalidateQueries({
         queryKey: plannerRoutinesKey(uid, activeCoupleIdRef.current),
       });
+      if (uid) {
+        queryClient.invalidateQueries({
+          queryKey: ["routineOccurrence", uid],
+        });
+        queryClient.invalidateQueries({
+          queryKey: ["routineOccurrences", uid],
+        });
+      }
       showToast("success", response.message);
       nav.goBack();
     },
@@ -636,7 +662,10 @@ function useRoutineController() {
         if (existing) {
           void syncRoutineReminder(
             { ...existing, isPaused: false },
-            { enabled: isRoutineRemindersEnabled() },
+            {
+              enabled: isRoutineRemindersEnabled(),
+              includeShared: shouldIncludeSharedReminders(),
+            },
           );
         }
       }
@@ -663,7 +692,7 @@ function useRoutineController() {
         queryKey: plannerRoutinesKey(uid, activeCoupleIdRef.current),
       });
       showToast("success", response.message);
-      nav.navigate("MainApp", { screen: "Plans", params: { tab: "routines" } });
+      nav.popTo("MainApp", { screen: "Plans", params: { tab: "routines" } });
     },
     onError: (error) => showToast("failed", error.message),
   });

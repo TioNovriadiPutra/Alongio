@@ -43,7 +43,7 @@ const ExperienceMode = () => {
   );
 
   const handleOpenPartnerConnection = useCallback(() => {
-    nav.navigate("MainApp", { screen: "Us" });
+    nav.popTo("MainApp", { screen: "Us" });
   }, [nav]);
 
   return (

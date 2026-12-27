@@ -7,8 +7,17 @@ import { create } from "zustand";
 
 export const useLoading = create<LoadingStateType>((set) => ({
   show: false,
-  showLoading: () => set(() => ({ show: true })),
-  hideLoading: () => set(() => ({ show: false })),
+  pendingCount: 0,
+  showLoading: () =>
+    set((state) => {
+      const next = state.pendingCount + 1;
+      return { pendingCount: next, show: next > 0 };
+    }),
+  hideLoading: () =>
+    set((state) => {
+      const next = Math.max(0, state.pendingCount - 1);
+      return { pendingCount: next, show: next > 0 };
+    }),
 }));
 
 export const useTaskSync = create<TaskSyncStateType>((set) => ({

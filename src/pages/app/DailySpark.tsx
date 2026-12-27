@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useState } from "react";
-import { Share, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { BackHandler, Share, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import * as Clipboard from "expo-clipboard";
@@ -165,6 +165,21 @@ const DailySpark = () => {
     Boolean(myAnswerEntry) &&
     Boolean(partnerAnswerEntry);
 
+  useEffect(() => {
+    if (isCoupleUnlocked && isEditing) {
+      setIsEditing(false);
+    }
+  }, [isCoupleUnlocked, isEditing]);
+
+  useEffect(() => {
+    if (!isEditing || !myAnswerEntry) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setIsEditing(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [isEditing, myAnswerEntry]);
+
   const viewState = useMemo<
     "composer" | "sealedInvite" | "waiting" | "reveal"
   >(() => {
@@ -301,15 +316,21 @@ const DailySpark = () => {
         story,
         visibility: isShared ? "Shared" : "Personal",
       },
+      sourceDailySpark: {
+        dateKey: todayKey,
+        mode,
+      },
     });
   }, [
     isShared,
+    mode,
     myAnswerEntry?.text,
     myName,
     nav,
     partnerAnswerEntry,
     partnerName,
     question,
+    todayKey,
   ]);
 
   const handlePlanFollowUp = useCallback(() => {

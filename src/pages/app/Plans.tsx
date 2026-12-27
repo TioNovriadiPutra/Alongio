@@ -230,7 +230,10 @@ const Plans = () => {
         >
           <PullToRefreshScrollView
             style={[styles.tabPage, { width: pageWidth }]}
-            contentContainerStyle={styles.tabContent}
+            contentContainerStyle={[
+              styles.tabContent,
+              { paddingBottom: 112 + insets.bottom },
+            ]}
             showsVerticalScrollIndicator={false}
             refreshing={isTasksRefetching}
             onRefresh={handleRefreshTasks}
@@ -252,7 +255,10 @@ const Plans = () => {
 
           <PullToRefreshScrollView
             style={[styles.tabPage, { width: pageWidth }]}
-            contentContainerStyle={styles.tabContent}
+            contentContainerStyle={[
+              styles.tabContent,
+              { paddingBottom: 112 + insets.bottom },
+            ]}
             showsVerticalScrollIndicator={false}
             refreshing={isTasksRefetching}
             onRefresh={handleRefreshTasks}
@@ -275,7 +281,10 @@ const Plans = () => {
 
           <PullToRefreshScrollView
             style={[styles.tabPage, { width: pageWidth }]}
-            contentContainerStyle={styles.tabContent}
+            contentContainerStyle={[
+              styles.tabContent,
+              { paddingBottom: 112 + insets.bottom },
+            ]}
             showsVerticalScrollIndicator={false}
             refreshing={isTasksRefetching}
             onRefresh={handleRefreshTasks}
@@ -298,7 +307,10 @@ const Plans = () => {
 
           <PullToRefreshScrollView
             style={[styles.tabPage, { width: pageWidth }]}
-            contentContainerStyle={styles.tabContent}
+            contentContainerStyle={[
+              styles.tabContent,
+              { paddingBottom: 112 + insets.bottom },
+            ]}
             showsVerticalScrollIndicator={false}
             refreshing={isRoutinesRefetching}
             onRefresh={handleRefreshRoutines}

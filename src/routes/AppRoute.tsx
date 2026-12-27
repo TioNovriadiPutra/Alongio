@@ -1,6 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useNavigation } from "@react-navigation/native";
+import { doc, getDoc } from "@react-native-firebase/firestore";
 import * as Notifications from "expo-notifications";
+import type { VisibilityOptionValue } from "@src/components/shared/VisibilityPickerSheet";
 import {
   AppNavigationProp,
   AppStack,
@@ -60,6 +62,7 @@ import { subscribeUserProfile } from "@src/services/authService";
 import { toggleTaskComplete } from "@src/services/plannerService";
 import { checkInRoutine } from "@src/services/routineService";
 import { useAuthStore } from "@src/stores/authStore";
+import { firebaseDb } from "@src/utils/firebase";
 import {
   cancelTaskReminder,
   configureLocalNotifications,
@@ -90,83 +93,128 @@ const AppRoute = () => {
   const setProfile = useAuthStore((state) => state.setProfile);
 
   const nav = useNavigation<AppNavigationProp>();
+  const handledNotificationRef = useRef<Set<string>>(new Set());
   useCoupleSpace({ live: true });
   useActiveCoupleInvite({ live: true });
 
   useEffect(() => {
     configureLocalNotifications();
 
-    const sub = Notifications.addNotificationResponseReceivedListener(
-      (response) => {
-        const data = response.notification.request.content.data as {
-          type?: string;
-          taskId?: string;
-          routineId?: string;
-        };
+    const resolveCoupleIdForAction = async (
+      uid: string,
+      visibility?: VisibilityOptionValue,
+    ): Promise<string | null> => {
+      const currentProfile = useAuthStore.getState().profile;
+      const hydratedCoupleId = currentProfile?.coupleId ?? null;
+      if (hydratedCoupleId) return hydratedCoupleId;
+      if (currentProfile && visibility === "Personal") return null;
 
-        if (data?.type === "task" && typeof data.taskId === "string") {
-          if (response.actionIdentifier === MARK_COMPLETE_ACTION_ID) {
-            const taskId = data.taskId;
-            const { user: currentUser, profile: currentProfile } =
-              useAuthStore.getState();
-            const uid = currentUser?.uid ?? null;
-            const coupleId = currentProfile?.coupleId ?? null;
-            void toggleTaskComplete({ id: taskId, isCompleted: true }, coupleId)
-              .then(() => {
-                void cancelTaskReminder(taskId);
-                void Notifications.dismissNotificationAsync(
-                  response.notification.request.identifier,
-                );
-                if (uid) {
-                  void queryClient.invalidateQueries({
-                    queryKey: ["plannerTasks", uid],
-                  });
-                }
-              })
-              .catch(() => null);
-            return;
-          }
+      try {
+        const snap = await getDoc(doc(firebaseDb, "profiles", uid));
+        const raw = snap.exists()
+          ? (snap.data() as Record<string, unknown> | undefined)?.coupleId
+          : null;
+        return typeof raw === "string" && raw.trim() ? raw.trim() : null;
+      } catch {
+        return null;
+      }
+    };
 
-          nav.navigate("PlanDetail", { id: data.taskId });
+    const handleNotificationResponse = (
+      response: Notifications.NotificationResponse,
+    ) => {
+      const responseKey = `${response.notification.request.identifier}:${response.actionIdentifier}`;
+      if (handledNotificationRef.current.has(responseKey)) return;
+      handledNotificationRef.current.add(responseKey);
+
+      const data = response.notification.request.content.data as {
+        type?: string;
+        taskId?: string;
+        routineId?: string;
+        visibility?: string;
+      };
+      const visibility: VisibilityOptionValue | undefined =
+        data?.visibility === "Shared" || data?.visibility === "Personal"
+          ? data.visibility
+          : undefined;
+
+      if (data?.type === "task" && typeof data.taskId === "string") {
+        if (response.actionIdentifier === MARK_COMPLETE_ACTION_ID) {
+          const taskId = data.taskId;
+          const uid = useAuthStore.getState().user?.uid ?? null;
+          if (!uid) return;
+          void resolveCoupleIdForAction(uid, visibility)
+            .then((coupleId) =>
+              toggleTaskComplete(
+                { id: taskId, isCompleted: true, visibility },
+                coupleId,
+              ),
+            )
+            .then(() => {
+              void cancelTaskReminder(taskId);
+              void Notifications.dismissNotificationAsync(
+                response.notification.request.identifier,
+              );
+              void queryClient.invalidateQueries({
+                queryKey: ["plannerTasks", uid],
+              });
+            })
+            .catch(() => null);
           return;
         }
 
-        if (data?.type === "routine" && typeof data.routineId === "string") {
-          if (response.actionIdentifier === ROUTINE_CHECK_IN_ACTION_ID) {
-            const routineId = data.routineId;
-            const todayKey = toDateKey(new Date());
-            const { user: currentUser, profile: currentProfile } =
-              useAuthStore.getState();
-            const uid = currentUser?.uid ?? null;
-            const coupleId = currentProfile?.coupleId ?? null;
-            void checkInRoutine(
-              {
-                routineId,
-                dateKey: todayKey,
-                completed: true,
-              },
-              coupleId,
-            )
-              .then(() => {
-                void Notifications.dismissNotificationAsync(
-                  response.notification.request.identifier,
-                );
-                if (uid) {
-                  void queryClient.invalidateQueries({
-                    queryKey: ["plannerRoutines", uid],
-                  });
-                  void queryClient.invalidateQueries({
-                    queryKey: ["routineOccurrences", uid],
-                  });
-                }
-              })
-              .catch(() => null);
-            return;
-          }
+        nav.navigate("PlanDetail", { id: data.taskId });
+        return;
+      }
 
-          nav.navigate("RoutineDetail", { id: data.routineId });
+      if (data?.type === "routine" && typeof data.routineId === "string") {
+        if (response.actionIdentifier === ROUTINE_CHECK_IN_ACTION_ID) {
+          const routineId = data.routineId;
+          const todayKey = toDateKey(new Date());
+          const uid = useAuthStore.getState().user?.uid ?? null;
+          if (!uid) return;
+          void resolveCoupleIdForAction(uid, visibility)
+            .then((coupleId) =>
+              checkInRoutine(
+                {
+                  routineId,
+                  dateKey: todayKey,
+                  completed: true,
+                  visibility,
+                },
+                coupleId,
+              ),
+            )
+            .then(() => {
+              void Notifications.dismissNotificationAsync(
+                response.notification.request.identifier,
+              );
+              void queryClient.invalidateQueries({
+                queryKey: ["plannerRoutines", uid],
+              });
+              void queryClient.invalidateQueries({
+                queryKey: ["routineOccurrences", uid],
+              });
+              void queryClient.invalidateQueries({
+                queryKey: ["routineOccurrence", uid],
+              });
+            })
+            .catch(() => null);
+          return;
         }
-      },
+
+        nav.navigate("RoutineDetail", { id: data.routineId });
+      }
+    };
+
+    void Notifications.getLastNotificationResponseAsync()
+      .then((lastResponse) => {
+        if (lastResponse) handleNotificationResponse(lastResponse);
+      })
+      .catch(() => null);
+
+    const sub = Notifications.addNotificationResponseReceivedListener(
+      handleNotificationResponse,
     );
 
     return () => sub.remove();

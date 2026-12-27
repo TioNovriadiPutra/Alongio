@@ -31,7 +31,7 @@ const MonthlyWrapped = () => {
   const mode = route.params?.mode ?? "shared";
   const isShared = mode === "shared";
 
-  const { partnerFirstName } = useCoupleSpace();
+  const { partnerFirstName, isConnected } = useCoupleSpace();
   const { summary, isLoading, isError, refetch } = useMonthlyWrapped(mode);
 
   const myName = getFirstName(profile?.username, "You");
@@ -68,10 +68,10 @@ const MonthlyWrapped = () => {
       prefill: {
         title: `${summary.monthLabel} Spark Wrapped`,
         story: `${summary.recapHeadline}\n\n${summary.recapBody}`,
-        visibility: isShared ? "Shared" : "Personal",
+        visibility: isShared && isConnected ? "Shared" : "Personal",
       },
     });
-  }, [isShared, nav, summary]);
+  }, [isConnected, isShared, nav, summary]);
 
   const bgColor = slideIndex === 0 ? colors["green"] : colors["pink"];
 

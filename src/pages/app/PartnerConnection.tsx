@@ -10,6 +10,7 @@ import useCoupleController, {
 } from "@src/controllers/coupleController";
 import { getFirstName } from "@src/interfaces/coupleInterface";
 import { useAuthStore } from "@src/stores/authStore";
+import { useLoading } from "@src/stores/pageStore";
 import { colors } from "@src/styles/colors";
 import { AppNavigationProp } from "@src/utils/navigation";
 
@@ -17,6 +18,7 @@ const PartnerConnection = () => {
   const [showDisconnectSheet, setShowDisconnectSheet] = useState(false);
 
   const profile = useAuthStore((state) => state.profile);
+  const isLoading = useLoading((state) => state.show);
 
   const nav = useNavigation<AppNavigationProp>();
   const insets = useSafeAreaInsets();
@@ -39,13 +41,13 @@ const PartnerConnection = () => {
   }, [coupleId, disconnectCoupleService]);
 
   useEffect(() => {
-    if (!isConnected && !coupleId) {
-      nav.navigate("MainApp", {
+    if (!isLoading && !isConnected && !coupleId) {
+      nav.popTo("MainApp", {
         screen: "Us",
         params: { disconnected: true },
       });
     }
-  }, [coupleId, isConnected, nav]);
+  }, [coupleId, isConnected, isLoading, nav]);
 
   return (
     <View style={[styles.container, { paddingTop: Math.max(insets.top, 48) }]}>

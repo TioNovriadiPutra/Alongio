@@ -12,12 +12,39 @@ const MAX_ATTEMPTS = 5;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const RESET_OTP_SENT_MESSAGE =
   "If an account with that email exists, a reset code has been sent.";
+const RESET_VERIFY_ERROR_MESSAGE = "Incorrect or expired reset code.";
+const IP_WINDOW_MS = 15 * 60 * 1000;
+const RESET_SEND_IP_MAX = 5;
+const RESET_VERIFY_IP_MAX = 15;
+
+// shortcut: in-memory per-instance IP limiter; move to Redis/Upstash if running multiple instances or serverless under heavy load.
+const ipRateBuckets = new Map<string, number[]>();
 
 interface OtpDocument {
   hash: string;
   expiresAt: number;
   lastSentAt: number;
   attempts: number;
+}
+
+function allowIpRequest(
+  bucket: string,
+  req: Request,
+  maxRequests: number,
+  now = Date.now(),
+): boolean {
+  const ip = req.ip || req.socket.remoteAddress || "unknown";
+  const key = `${bucket}:${ip}`;
+  const recent = (ipRateBuckets.get(key) ?? []).filter(
+    (ts) => now - ts < IP_WINDOW_MS,
+  );
+  if (recent.length >= maxRequests) {
+    ipRateBuckets.set(key, recent);
+    return false;
+  }
+  recent.push(now);
+  ipRateBuckets.set(key, recent);
+  return true;
 }
 
 function hashOtp(uid: string, code: string, purpose?: "reset") {
@@ -37,6 +64,21 @@ function isFirebaseErrorCode(error: unknown, code: string): boolean {
   );
 }
 
+async function restoreOtpDoc(
+  otpRef: FirebaseFirestore.DocumentReference,
+  previousDoc: OtpDocument | null,
+) {
+  try {
+    if (previousDoc) {
+      await otpRef.set(previousDoc);
+    } else {
+      await otpRef.delete();
+    }
+  } catch (rollbackError) {
+    console.error("[otp rollback error]", rollbackError);
+  }
+}
+
 export async function sendOtp(req: AuthenticatedRequest, res: Response) {
   try {
     const uid = req.user!.uid;
@@ -52,25 +94,25 @@ export async function sendOtp(req: AuthenticatedRequest, res: Response) {
 
     const otpRef = adminDb.collection("emailOtps").doc(uid);
     const existing = await otpRef.get();
+    const previousDoc = existing.exists
+      ? (existing.data() as OtpDocument)
+      : null;
 
-    if (existing.exists) {
-      const lastSentAt = existing.data()?.lastSentAt as number;
-
-      if (Date.now() - lastSentAt < RESEND_COOLDOWN_MS) {
-        return res.status(429).json({
-          success: false,
-          message: "Please wait a moment before requesting a new code!",
-          data: {},
-        });
-      }
+    if (previousDoc && Date.now() - previousDoc.lastSentAt < RESEND_COOLDOWN_MS) {
+      return res.status(429).json({
+        success: false,
+        message: "Please wait a moment before requesting a new code!",
+        data: {},
+      });
     }
 
     const code = crypto.randomInt(100000, 1000000).toString();
+    const now = Date.now();
 
     await otpRef.set({
       hash: hashOtp(uid, code),
-      expiresAt: Date.now() + OTP_TTL_MS,
-      lastSentAt: Date.now(),
+      expiresAt: now + OTP_TTL_MS,
+      lastSentAt: now,
       attempts: 0,
     });
 
@@ -85,6 +127,7 @@ export async function sendOtp(req: AuthenticatedRequest, res: Response) {
     });
 
     if (error) {
+      await restoreOtpDoc(otpRef, previousDoc);
       console.error("[Resend error]", error);
       return res.status(502).json({
         success: false,
@@ -123,9 +166,45 @@ export async function verifyOtp(req: AuthenticatedRequest, res: Response) {
     }
 
     const otpRef = adminDb.collection("emailOtps").doc(uid);
-    const snap = await otpRef.get();
+    const outcome = await adminDb.runTransaction(async (tx) => {
+      const snap = await tx.get(otpRef);
+      if (!snap.exists) {
+        return { status: "missing" as const };
+      }
 
-    if (!snap.exists) {
+      const data = snap.data() as OtpDocument;
+
+      if (Date.now() > data.expiresAt) {
+        tx.delete(otpRef);
+        return { status: "expired" as const };
+      }
+
+      if (data.attempts >= MAX_ATTEMPTS) {
+        tx.delete(otpRef);
+        return { status: "locked" as const };
+      }
+
+      const incomingHash = Buffer.from(hashOtp(uid, code), "hex");
+      const storedHash = Buffer.from(data.hash, "hex");
+      const isMatch =
+        incomingHash.length === storedHash.length &&
+        crypto.timingSafeEqual(incomingHash, storedHash);
+
+      if (!isMatch) {
+        const nextAttempts = data.attempts + 1;
+        if (nextAttempts >= MAX_ATTEMPTS) {
+          tx.delete(otpRef);
+          return { status: "locked" as const };
+        }
+        tx.update(otpRef, { attempts: nextAttempts });
+        return { status: "mismatch" as const };
+      }
+
+      tx.delete(otpRef);
+      return { status: "verified" as const };
+    });
+
+    if (outcome.status === "missing") {
       return res.status(400).json({
         success: false,
         message: "Code not found. Please request a new one.",
@@ -133,11 +212,7 @@ export async function verifyOtp(req: AuthenticatedRequest, res: Response) {
       });
     }
 
-    const data = snap.data() as OtpDocument;
-
-    if (Date.now() > data.expiresAt) {
-      await otpRef.delete();
-
+    if (outcome.status === "expired") {
       return res.status(400).json({
         success: false,
         message: "Code has expired. Please request a new one.",
@@ -145,9 +220,7 @@ export async function verifyOtp(req: AuthenticatedRequest, res: Response) {
       });
     }
 
-    if (data.attempts >= MAX_ATTEMPTS) {
-      await otpRef.delete();
-
+    if (outcome.status === "locked") {
       return res.status(429).json({
         success: false,
         message: "Too many wrong attempts. Request a new code.",
@@ -155,26 +228,7 @@ export async function verifyOtp(req: AuthenticatedRequest, res: Response) {
       });
     }
 
-    const incomingHash = Buffer.from(hashOtp(uid, code), "hex");
-    const storedHash = Buffer.from(data.hash, "hex");
-    const isMatch =
-      incomingHash.length === storedHash.length &&
-      crypto.timingSafeEqual(incomingHash, storedHash);
-
-    if (!isMatch) {
-      const nextAttempts = data.attempts + 1;
-      if (nextAttempts >= MAX_ATTEMPTS) {
-        await otpRef.delete();
-
-        return res.status(429).json({
-          success: false,
-          message: "Too many wrong attempts. Request a new code.",
-          data: {},
-        });
-      }
-
-      await otpRef.update({ attempts: nextAttempts });
-
+    if (outcome.status === "mismatch") {
       return res.status(400).json({
         success: false,
         message: "Incorrect verification code.",
@@ -183,7 +237,6 @@ export async function verifyOtp(req: AuthenticatedRequest, res: Response) {
     }
 
     await adminAuth.updateUser(uid, { emailVerified: true });
-    await otpRef.delete();
 
     return res.status(200).json({
       success: true,
@@ -202,6 +255,14 @@ export async function verifyOtp(req: AuthenticatedRequest, res: Response) {
 
 export async function sendResetPasswordOtp(req: Request, res: Response) {
   try {
+    if (!allowIpRequest("reset-send", req, RESET_SEND_IP_MAX)) {
+      return res.status(429).json({
+        success: false,
+        message: "Too many requests. Please wait a moment before trying again.",
+        data: {},
+      });
+    }
+
     const rawEmail = (req.body as { email?: unknown } | undefined)?.email;
     const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
 
@@ -237,17 +298,17 @@ export async function sendResetPasswordOtp(req: Request, res: Response) {
 
     const otpRef = adminDb.collection("passwordResetOtps").doc(user.uid);
     const existing = await otpRef.get();
+    const previousDoc = existing.exists
+      ? (existing.data() as OtpDocument)
+      : null;
 
-    if (existing.exists) {
-      const existingData = existing.data() as OtpDocument | undefined;
-
-      if (existingData && Date.now() - existingData.lastSentAt < RESEND_COOLDOWN_MS) {
-        return res.status(429).json({
-          success: false,
-          message: "Please wait a moment before requesting a new code!",
-          data: {},
-        });
-      }
+    // Return the same 200 response during cooldown to avoid leaking registered emails.
+    if (previousDoc && Date.now() - previousDoc.lastSentAt < RESEND_COOLDOWN_MS) {
+      return res.status(200).json({
+        success: true,
+        message: RESET_OTP_SENT_MESSAGE,
+        data: {},
+      });
     }
 
     const code = crypto.randomInt(100000, 1000000).toString();
@@ -273,6 +334,7 @@ export async function sendResetPasswordOtp(req: Request, res: Response) {
     });
 
     if (error) {
+      await restoreOtpDoc(otpRef, previousDoc);
       console.error("[Resend reset OTP error]", error);
       return res.status(502).json({
         success: false,
@@ -298,6 +360,14 @@ export async function sendResetPasswordOtp(req: Request, res: Response) {
 
 export async function verifyResetPasswordOtp(req: Request, res: Response) {
   try {
+    if (!allowIpRequest("reset-verify", req, RESET_VERIFY_IP_MAX)) {
+      return res.status(429).json({
+        success: false,
+        message: "Too many attempts. Please wait a moment before trying again.",
+        data: {},
+      });
+    }
+
     const body = req.body as { email?: unknown; code?: unknown } | undefined;
     const email =
       typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
@@ -326,7 +396,7 @@ export async function verifyResetPasswordOtp(req: Request, res: Response) {
       if (isFirebaseErrorCode(error, "auth/user-not-found")) {
         return res.status(400).json({
           success: false,
-          message: "Incorrect or expired reset code.",
+          message: RESET_VERIFY_ERROR_MESSAGE,
           data: {},
         });
       }
@@ -336,67 +406,52 @@ export async function verifyResetPasswordOtp(req: Request, res: Response) {
     if (user.disabled) {
       return res.status(400).json({
         success: false,
-        message: "Incorrect or expired reset code.",
+        message: RESET_VERIFY_ERROR_MESSAGE,
         data: {},
       });
     }
 
     const otpRef = adminDb.collection("passwordResetOtps").doc(user.uid);
-    const snap = await otpRef.get();
-
-    if (!snap.exists) {
-      return res.status(400).json({
-        success: false,
-        message: "Incorrect or expired reset code.",
-        data: {},
-      });
-    }
-
-    const data = snap.data() as OtpDocument;
-
-    if (Date.now() > data.expiresAt) {
-      await otpRef.delete();
-
-      return res.status(400).json({
-        success: false,
-        message: "Code has expired. Please request a new one.",
-        data: {},
-      });
-    }
-
-    if (data.attempts >= MAX_ATTEMPTS) {
-      await otpRef.delete();
-
-      return res.status(429).json({
-        success: false,
-        message: "Too many wrong attempts. Please request a new code.",
-        data: {},
-      });
-    }
-
-    const incomingHash = Buffer.from(hashOtp(user.uid, code, "reset"), "hex");
-    const storedHash = Buffer.from(data.hash, "hex");
-    const isMatch =
-      incomingHash.length === storedHash.length &&
-      crypto.timingSafeEqual(incomingHash, storedHash);
-
-    if (!isMatch) {
-      const nextAttempts = data.attempts + 1;
-      if (nextAttempts >= MAX_ATTEMPTS) {
-        await otpRef.delete();
-
-        return res.status(429).json({
-          success: false,
-          message: "Too many wrong attempts. Please request a new code.",
-          data: {},
-        });
+    const isVerified = await adminDb.runTransaction(async (tx) => {
+      const snap = await tx.get(otpRef);
+      if (!snap.exists) {
+        return false;
       }
 
-      await otpRef.update({ attempts: nextAttempts });
+      const data = snap.data() as OtpDocument;
 
+      if (Date.now() > data.expiresAt || data.attempts >= MAX_ATTEMPTS) {
+        tx.delete(otpRef);
+        return false;
+      }
+
+      const incomingHash = Buffer.from(
+        hashOtp(user.uid, code, "reset"),
+        "hex",
+      );
+      const storedHash = Buffer.from(data.hash, "hex");
+      const isMatch =
+        incomingHash.length === storedHash.length &&
+        crypto.timingSafeEqual(incomingHash, storedHash);
+
+      if (!isMatch) {
+        const nextAttempts = data.attempts + 1;
+        if (nextAttempts >= MAX_ATTEMPTS) {
+          tx.delete(otpRef);
+        } else {
+          tx.update(otpRef, { attempts: nextAttempts });
+        }
+        return false;
+      }
+
+      tx.delete(otpRef);
+      return true;
+    });
+
+    if (!isVerified) {
       return res.status(400).json({
         success: false,
-        message: "Incorrect reset code.",
+        message: RESET_VERIFY_ERROR_MESSAGE,
         data: {},
       });
     }
@@ -409,8 +464,6 @@ export async function verifyResetPasswordOtp(req: Request, res: Response) {
     if (!oobCode) {
       throw new Error("Missing oobCode in generated password reset link");
     }
-
-    await otpRef.delete();
 
     return res.status(200).json({
       success: true,

@@ -141,6 +141,7 @@ const DIARY_ASSET_FOLDER = "alongio/diaries";
 
 const uploadDiaryPhoto = async (
   photoDataUri: string,
+  ownerUid: string,
 ): Promise<UploadedDiaryPhoto> => {
   const cloudName = process.env.EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME;
   const uploadPreset = process.env.EXPO_PUBLIC_CLOUDINARY_DIARY_UPLOAD_PRESET;
@@ -162,7 +163,7 @@ const uploadDiaryPhoto = async (
       body: JSON.stringify({
         file: photoDataUri,
         upload_preset: uploadPreset,
-        asset_folder: DIARY_ASSET_FOLDER,
+        asset_folder: `${DIARY_ASSET_FOLDER}/${ownerUid}`,
       }),
     },
   );
@@ -263,7 +264,7 @@ export function subscribeDiaryEntries(
   let personalReady = false;
   let sharedReady = !coupleId;
   let personalFromCache = true;
-  let sharedFromCache = true;
+  let sharedFromCache = !coupleId;
 
   const emit = () => {
     if (!personalReady || !sharedReady) return;
@@ -271,17 +272,25 @@ export function subscribeDiaryEntries(
       ? mergeEntries(personalItems, sharedItems)
       : sortDiaryEntries(personalItems);
     const fromCache = coupleId
-      ? personalFromCache && sharedFromCache
+      ? personalFromCache || sharedFromCache
       : personalFromCache;
     onChange(merged, fromCache);
   };
 
-  const handleSubError = (scope: string, error: unknown) => {
+  const handleSubError = (scope: "personal" | "shared", error: unknown) => {
     if (__DEV__) {
       console.error(
         `[diaryService] subscribeDiaryEntries(${scope}) error:`,
         error,
       );
+    }
+    if (scope === "shared") {
+      sharedReady = true;
+      sharedFromCache = true;
+      emit();
+    } else {
+      personalReady = true;
+      personalFromCache = true;
     }
     onError?.(
       new Error(
@@ -372,25 +381,38 @@ export async function getDiaryEntries(
       orderBy("createdAt", "desc"),
     );
 
-    const [personalSnap, sharedSnap] = await Promise.all([
+    const [personalResult, sharedResult] = await Promise.allSettled([
       getDocs(personalQuery),
       getDocs(sharedQuery),
     ]);
 
-    const personalItems = personalSnap.docs.map((docSnap: any) =>
+    if (personalResult.status === "rejected") {
+      throw personalResult.reason;
+    }
+
+    const personalItems = personalResult.value.docs.map((docSnap: any) =>
       mapDiaryDoc(
         docSnap.id,
         (docSnap.data() ?? {}) as Record<string, unknown>,
         "Personal",
       ),
     );
-    const sharedItems = sharedSnap.docs.map((docSnap: any) =>
-      mapDiaryDoc(
-        docSnap.id,
-        (docSnap.data() ?? {}) as Record<string, unknown>,
-        "Shared",
-      ),
-    );
+    const sharedItems =
+      sharedResult.status === "fulfilled"
+        ? sharedResult.value.docs.map((docSnap: any) =>
+            mapDiaryDoc(
+              docSnap.id,
+              (docSnap.data() ?? {}) as Record<string, unknown>,
+              "Shared",
+            ),
+          )
+        : [];
+    if (sharedResult.status === "rejected" && __DEV__) {
+      console.error(
+        "[diaryService] getDiaryEntries(shared) error:",
+        sharedResult.reason,
+      );
+    }
 
     if (__DEV__) {
       console.log("[diaryService] getDiaryEntries:", {
@@ -432,7 +454,7 @@ export async function createDiaryEntry(
     let photoPath: string | null = null;
 
     if (photoUrl && photoUrl.startsWith("data:")) {
-      uploadedPhoto = await uploadDiaryPhoto(photoUrl);
+      uploadedPhoto = await uploadDiaryPhoto(photoUrl, user.uid);
       photoUrl = uploadedPhoto.url;
       photoPath = uploadedPhoto.publicId;
     }
@@ -540,7 +562,7 @@ export async function updateDiaryEntry(
     let photoPath: string | null = previousPhotoPath;
 
     if (photoUrl && photoUrl.startsWith("data:")) {
-      uploadedPhoto = await uploadDiaryPhoto(photoUrl);
+      uploadedPhoto = await uploadDiaryPhoto(photoUrl, user.uid);
       photoUrl = uploadedPhoto.url;
       photoPath = uploadedPhoto.publicId;
     } else if (!photoUrl) {

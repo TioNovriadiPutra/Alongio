@@ -348,6 +348,78 @@ export const mapResetPasswordError = (error: unknown): string => {
   return "Couldn't reset your password. Please try again.";
 };
 
+export const mapChangePasswordError = (error: unknown): string => {
+  const { rawCode, normalizedCode, rawMessage } = getFirebaseErrorDetails(error);
+
+  switch (normalizedCode) {
+    case "wrong-password":
+    case "invalid-credential":
+    case "invalid-login-credentials":
+      return "Your current password is incorrect.";
+    case "weak-password":
+      return "Use at least 8 characters for the new password.";
+    case "too-many-requests":
+      return "Too many attempts. Please try again later.";
+    case "requires-recent-login":
+      return "Please log in again before changing your password.";
+    case "network-request-failed":
+    case "unavailable":
+      return "Check your connection and try again.";
+  }
+
+  if (
+    rawMessage.includes("invalid_login_credentials") ||
+    rawMessage.includes("invalid_credential") ||
+    rawMessage.includes("invalid-credential") ||
+    rawMessage.includes("wrong_password") ||
+    rawMessage.includes("wrong-password") ||
+    rawMessage.includes("supplied auth credential is incorrect") ||
+    rawMessage.includes("password is invalid")
+  ) {
+    return "Your current password is incorrect.";
+  }
+
+  if (rawMessage.includes("weak_password") || rawMessage.includes("weak-password")) {
+    return "Use at least 8 characters for the new password.";
+  }
+
+  if (
+    rawMessage.includes("too_many_attempts") ||
+    rawMessage.includes("too_many_requests") ||
+    rawMessage.includes("too-many-requests") ||
+    rawMessage.includes("blocked all requests")
+  ) {
+    return "Too many attempts. Please try again later.";
+  }
+
+  if (
+    rawMessage.includes("requires-recent-login") ||
+    rawMessage.includes("requires_recent_login")
+  ) {
+    return "Please log in again before changing your password.";
+  }
+
+  if (
+    rawMessage.includes("network-request-failed") ||
+    rawMessage.includes("network_error") ||
+    rawMessage.includes("network error") ||
+    rawMessage.includes("unable to resolve host") ||
+    rawMessage.includes("timeout") ||
+    rawMessage.includes("unavailable")
+  ) {
+    return "Check your connection and try again.";
+  }
+
+  if (__DEV__) {
+    console.warn("[Alongio] Unmapped change password error:", {
+      code: rawCode,
+      message: rawMessage,
+    });
+  }
+
+  return mapError(error, "Couldn't update your password. Please try again.");
+};
+
 export const mapError = (error: unknown, message: string): string => {
   const err = error as { status?: number; code?: string; message?: string };
 

@@ -136,7 +136,10 @@ const getReminderBody = (
 };
 
 const buildTaskContent = (
-  task: Pick<PlannerTask, "id" | "title" | "time" | "reminder" | "notes">,
+  task: Pick<
+    PlannerTask,
+    "id" | "title" | "time" | "reminder" | "notes" | "visibility"
+  >,
 ): Notifications.NotificationContentInput => ({
   title: task.title,
   subtitle: "Tiny Planner",
@@ -144,8 +147,46 @@ const buildTaskContent = (
   color: colors["pink"],
   sound: CUSTOM_SOUND,
   categoryIdentifier: TASK_CATEGORY_ID,
-  data: { type: "task", taskId: task.id },
+  data: { type: "task", taskId: task.id, visibility: task.visibility },
 });
+
+export const filterTasksForReminders = (
+  tasks: PlannerTask[],
+  includeShared = true,
+): PlannerTask[] =>
+  includeShared ? tasks : tasks.filter((task) => task.visibility !== "Shared");
+
+export const buildTaskReminderFingerprint = (
+  tasks: PlannerTask[],
+  includeShared = true,
+): string =>
+  filterTasksForReminders(tasks, includeShared)
+    .map(
+      (task) =>
+        `${task.id}|${task.dateKey}|${task.time ?? ""}|${task.reminder}|${task.isCompleted ? 1 : 0}|${task.visibility}`,
+    )
+    .sort()
+    .join(";");
+
+export const filterRoutinesForReminders = (
+  routines: PlannerRoutine[],
+  includeShared = true,
+): PlannerRoutine[] =>
+  includeShared
+    ? routines
+    : routines.filter((routine) => routine.visibility !== "Shared");
+
+export const buildRoutineReminderFingerprint = (
+  routines: PlannerRoutine[],
+  includeShared = true,
+): string =>
+  filterRoutinesForReminders(routines, includeShared)
+    .map(
+      (routine) =>
+        `${routine.id}|${routine.repeats.mode}|${routine.repeats.days.join(",")}|${routine.time ?? ""}|${routine.isPaused ? 1 : 0}|${routine.visibility}`,
+    )
+    .sort()
+    .join(";");
 
 const cancelTaskReminderNow = async (taskId: string): Promise<void> => {
   try {
@@ -180,15 +221,29 @@ export const cancelAllTaskReminders = (): Promise<void> =>
 export const syncTaskReminder = (
   task: Pick<
     PlannerTask,
-    "id" | "title" | "dateKey" | "time" | "reminder" | "notes" | "isCompleted"
+    | "id"
+    | "title"
+    | "dateKey"
+    | "time"
+    | "reminder"
+    | "notes"
+    | "isCompleted"
+    | "visibility"
   >,
-  options: { enabled: boolean; requestIfUndetermined?: boolean },
+  options: {
+    enabled: boolean;
+    includeShared?: boolean;
+    requestIfUndetermined?: boolean;
+  },
 ): Promise<void> =>
   enqueue(async () => {
     try {
       await cancelTaskReminderNow(task.id);
 
       if (!options.enabled) return;
+      if (options.includeShared === false && task.visibility === "Shared") {
+        return;
+      }
 
       const triggerDate = computeTaskReminderDate(task);
       if (!triggerDate) return;
@@ -223,6 +278,7 @@ export const syncTaskReminder = (
 export const syncAllTaskReminders = (
   tasks: PlannerTask[],
   enabled: boolean,
+  includeShared = true,
 ): Promise<void> =>
   enqueue(async () => {
     try {
@@ -233,7 +289,7 @@ export const syncAllTaskReminders = (
       const status = await Notifications.getPermissionsAsync();
       if (!status.granted) return;
 
-      const schedulable = tasks
+      const schedulable = filterTasksForReminders(tasks, includeShared)
         .map((task) => ({ task, triggerDate: computeTaskReminderDate(task) }))
         .filter(
           (entry): entry is { task: PlannerTask; triggerDate: Date } =>
@@ -266,7 +322,7 @@ const routineReminderPrefix = (routineId: string) =>
   `${ROUTINE_REMINDER_PREFIX}${routineId}:`;
 
 const buildRoutineContent = (
-  routine: Pick<PlannerRoutine, "id" | "title" | "time">,
+  routine: Pick<PlannerRoutine, "id" | "title" | "time" | "visibility">,
 ): Notifications.NotificationContentInput => ({
   title: routine.title,
   subtitle: "Tiny Planner · Routine",
@@ -276,7 +332,11 @@ const buildRoutineContent = (
   color: colors["pink"],
   sound: CUSTOM_SOUND,
   categoryIdentifier: ROUTINE_CATEGORY_ID,
-  data: { type: "routine", routineId: routine.id },
+  data: {
+    type: "routine",
+    routineId: routine.id,
+    visibility: routine.visibility,
+  },
 });
 
 const cancelRoutineReminderNow = async (routineId: string): Promise<void> => {
@@ -315,7 +375,7 @@ const cancelAllRoutineRemindersNow = async (): Promise<void> => {
 const scheduleRoutineNow = async (
   routine: Pick<
     PlannerRoutine,
-    "id" | "title" | "repeats" | "time" | "isPaused"
+    "id" | "title" | "repeats" | "time" | "isPaused" | "visibility"
   >,
 ): Promise<void> => {
   if (routine.isPaused || !routine.time) return;
@@ -371,15 +431,22 @@ export const cancelAllRoutineReminders = (): Promise<void> =>
 export const syncRoutineReminder = (
   routine: Pick<
     PlannerRoutine,
-    "id" | "title" | "repeats" | "time" | "isPaused"
+    "id" | "title" | "repeats" | "time" | "isPaused" | "visibility"
   >,
-  options: { enabled: boolean; requestIfUndetermined?: boolean },
+  options: {
+    enabled: boolean;
+    includeShared?: boolean;
+    requestIfUndetermined?: boolean;
+  },
 ): Promise<void> =>
   enqueue(async () => {
     try {
       await cancelRoutineReminderNow(routine.id);
 
       if (!options.enabled || routine.isPaused || !routine.time) return;
+      if (options.includeShared === false && routine.visibility === "Shared") {
+        return;
+      }
 
       await ensureNotificationChannel();
       let status = await Notifications.getPermissionsAsync();
@@ -405,6 +472,7 @@ export const syncRoutineReminder = (
 export const syncAllRoutineReminders = (
   routines: PlannerRoutine[],
   enabled: boolean,
+  includeShared = true,
 ): Promise<void> =>
   enqueue(async () => {
     try {
@@ -416,7 +484,7 @@ export const syncAllRoutineReminders = (
       if (!status.granted) return;
 
       await Promise.all(
-        routines
+        filterRoutinesForReminders(routines, includeShared)
           .filter((routine) => !routine.isPaused && Boolean(routine.time))
           .map((routine) => scheduleRoutineNow(routine)),
       );

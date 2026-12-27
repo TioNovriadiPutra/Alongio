@@ -131,6 +131,19 @@ const resolveExistingTaskRef = async (
   return personalRef;
 };
 
+const isPermissionDeniedError = (error: unknown): boolean => {
+  const code = String(
+    (error as { code?: unknown } | null)?.code ?? "",
+  ).toLowerCase();
+  const message = String(
+    (error as { message?: unknown } | null)?.message ?? "",
+  ).toLowerCase();
+  return (
+    code.includes("permission-denied") ||
+    message.includes("permission-denied")
+  );
+};
+
 export function subscribeTasks(
   uid: string,
   coupleId: string | null,
@@ -156,6 +169,13 @@ export function subscribeTasks(
   };
 
   const handleSubError = (scope: string, error: unknown) => {
+    if (scope === "shared" && isPermissionDeniedError(error)) {
+      sharedItems = [];
+      sharedReady = true;
+      sharedFromCache = false;
+      emit();
+      return;
+    }
     if (__DEV__) {
       console.error(`[plannerService] subscribeTasks(${scope}) error:`, error);
     }
@@ -239,19 +259,31 @@ export async function getTasks(
       orderBy("dateKey", "asc"),
     );
 
-    const [personalSnap, sharedSnap] = await Promise.all([
+    const [personalRes, sharedRes] = await Promise.allSettled([
       getDocs(personalQuery),
       getDocs(sharedQuery),
     ]);
 
-    const personal = personalSnap.docs.map((docSnap: any) =>
+    if (personalRes.status === "rejected") {
+      throw personalRes.reason;
+    }
+
+    const personal = personalRes.value.docs.map((docSnap: any) =>
       mapTaskDoc(
         docSnap.id,
         (docSnap.data() ?? {}) as Record<string, unknown>,
         "Personal",
       ),
     );
-    const shared = sharedSnap.docs.map((docSnap: any) =>
+
+    if (sharedRes.status === "rejected") {
+      if (isPermissionDeniedError(sharedRes.reason)) {
+        return sortPlannerTasks(personal);
+      }
+      throw sharedRes.reason;
+    }
+
+    const shared = sharedRes.value.docs.map((docSnap: any) =>
       mapTaskDoc(
         docSnap.id,
         (docSnap.data() ?? {}) as Record<string, unknown>,

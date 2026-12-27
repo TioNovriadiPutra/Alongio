@@ -23,12 +23,14 @@ import {
   CheckInRoutineResult,
   CreateRoutineInput,
   PlannerRoutine,
+  reconcileRoutineOccurrenceCompletion,
   RoutineCompletionMode,
   RoutineOccurrence,
   TogglePauseRoutineInput,
   UpdateRoutineInput,
   VALID_REPEAT_MODES,
 } from "@src/interfaces/routineInterface";
+import { toDateKey } from "@src/interfaces/plannerInterface";
 import { firebaseAuth, firebaseDb } from "@src/utils/firebase";
 import { mapError, successResponse } from "@src/utils/serviceHelper";
 
@@ -86,6 +88,7 @@ const mapRoutineDoc = (
     visibility,
     completion,
     isPaused: Boolean(data.isPaused),
+    pausedAt: data.pausedAt ? toMillis(data.pausedAt) : null,
     completedDates,
     createdAt: toMillis(data.createdAt),
     updatedAt: toMillis(data.updatedAt),
@@ -152,6 +155,19 @@ const resolveExistingRoutineRef = async (
   return personalRef;
 };
 
+const isPermissionDeniedError = (error: unknown): boolean => {
+  const code = String(
+    (error as { code?: unknown } | null)?.code ?? "",
+  ).toLowerCase();
+  const message = String(
+    (error as { message?: unknown } | null)?.message ?? "",
+  ).toLowerCase();
+  return (
+    code.includes("permission-denied") ||
+    message.includes("permission-denied")
+  );
+};
+
 export function subscribeRoutines(
   uid: string,
   coupleId: string | null,
@@ -177,6 +193,13 @@ export function subscribeRoutines(
   };
 
   const handleSubError = (scope: string, error: unknown) => {
+    if (scope === "shared" && isPermissionDeniedError(error)) {
+      sharedItems = [];
+      sharedReady = true;
+      sharedFromCache = false;
+      emit();
+      return;
+    }
     if (__DEV__) {
       console.error(`[routineService] subscribeRoutines(${scope}) error:`, error);
     }
@@ -259,19 +282,31 @@ export async function getRoutines(
       orderBy("createdAt", "desc"),
     );
 
-    const [personalSnap, sharedSnap] = await Promise.all([
+    const [personalRes, sharedRes] = await Promise.allSettled([
       getDocs(personalQuery),
       getDocs(sharedQuery),
     ]);
 
-    const personal = personalSnap.docs.map((docSnap: any) =>
+    if (personalRes.status === "rejected") {
+      throw personalRes.reason;
+    }
+
+    const personal = personalRes.value.docs.map((docSnap: any) =>
       mapRoutineDoc(
         docSnap.id,
         (docSnap.data() ?? {}) as Record<string, unknown>,
         "Personal",
       ),
     );
-    const shared = sharedSnap.docs.map((docSnap: any) =>
+
+    if (sharedRes.status === "rejected") {
+      if (isPermissionDeniedError(sharedRes.reason)) {
+        return personal;
+      }
+      throw sharedRes.reason;
+    }
+
+    const shared = sharedRes.value.docs.map((docSnap: any) =>
       mapRoutineDoc(
         docSnap.id,
         (docSnap.data() ?? {}) as Record<string, unknown>,
@@ -324,6 +359,7 @@ export async function createRoutine(
       visibility: input.visibility,
       completion,
       isPaused: false,
+      pausedAt: null,
       completedDates: [],
       createdBy: user.uid,
       createdAt: serverTimestamp(),
@@ -345,6 +381,7 @@ export async function createRoutine(
       visibility: input.visibility,
       completion,
       isPaused: false,
+      pausedAt: null,
       completedDates: [],
       createdAt: now,
       updatedAt: now,
@@ -396,6 +433,7 @@ export async function updateRoutine(
         : null;
 
     const sourceVisibility = previousVisibility ?? data.visibility;
+    const todayKey = toDateKey(new Date());
     const payload = {
       title,
       repeats,
@@ -406,13 +444,68 @@ export async function updateRoutine(
     };
 
     if (sourceVisibility === data.visibility) {
-      // Only update schedule fields; occurrences subcollection and completedDates history stay untouched.
-      await updateDoc(
-        routineDocRef(user.uid, coupleId, data.visibility, id),
-        payload,
-      );
+      const targetRef = routineDocRef(user.uid, coupleId, data.visibility, id);
+      if (data.visibility === "Shared") {
+        // Reconcile today's occurrence when completion mode flips (Both partners <-> Either partner).
+        const todayOccRef = doc(targetRef, "occurrences", todayKey);
+        await runTransaction(firebaseDb, async (tx) => {
+          const [routineSnap, occSnap] = await Promise.all([
+            tx.get(targetRef),
+            tx.get(todayOccRef),
+          ]);
+          if (!routineSnap.exists()) {
+            throw new Error("This routine is no longer available.");
+          }
+          const existingRoutine = (routineSnap.data() ?? {}) as Record<
+            string,
+            unknown
+          >;
+          const existingCompletedDates = Array.isArray(
+            existingRoutine.completedDates,
+          )
+            ? existingRoutine.completedDates.filter(
+                (item): item is string => typeof item === "string",
+              )
+            : [];
+
+          let nextCompletedDates = existingCompletedDates;
+          if (occSnap.exists()) {
+            const occData = (occSnap.data() ?? {}) as Record<string, unknown>;
+            const completedBy = Array.isArray(occData.completedBy)
+              ? occData.completedBy.filter(
+                  (x): x is string => typeof x === "string",
+                )
+              : [];
+            const nextCompleted = reconcileRoutineOccurrenceCompletion(
+              completedBy,
+              "Shared",
+              completion,
+            );
+            const prevCompleted = Boolean(occData.completed);
+            if (nextCompleted !== prevCompleted) {
+              tx.update(todayOccRef, {
+                completed: nextCompleted,
+                completedAt: nextCompleted
+                  ? (occData.completedAt ?? serverTimestamp())
+                  : null,
+                updatedAt: serverTimestamp(),
+              });
+            }
+            nextCompletedDates = nextCompleted
+              ? Array.from(new Set([...existingCompletedDates, todayKey]))
+              : existingCompletedDates.filter((d) => d !== todayKey);
+          }
+
+          tx.update(targetRef, {
+            ...payload,
+            completedDates: nextCompletedDates,
+          });
+        });
+      } else {
+        await updateDoc(targetRef, payload);
+      }
     } else {
-      // Move routine and its historical occurrences while preserving id and completion history.
+      // Move routine and its historical occurrences while preserving id and reconciling today's completion rule.
       const sourceRef = routineDocRef(user.uid, coupleId, sourceVisibility, id);
       const destRef = routineDocRef(user.uid, coupleId, data.visibility, id);
       const [sourceSnap, occSnap] = await Promise.all([
@@ -424,6 +517,43 @@ export async function updateRoutine(
       }
       const existing = (sourceSnap.data() ?? {}) as Record<string, unknown>;
       const occDocs = occSnap.docs;
+      let nextCompletedDates = Array.isArray(existing.completedDates)
+        ? existing.completedDates.filter(
+            (item): item is string => typeof item === "string",
+          )
+        : [];
+
+      const migratedOccs = occDocs.map((occDoc) => {
+        const occData = (occDoc.data() ?? {}) as Record<string, unknown>;
+        if (occDoc.id !== todayKey) {
+          return { ref: occDoc.ref, id: occDoc.id, data: occData };
+        }
+        const completedBy = Array.isArray(occData.completedBy)
+          ? occData.completedBy.filter(
+              (x): x is string => typeof x === "string",
+            )
+          : [];
+        const nextCompleted = reconcileRoutineOccurrenceCompletion(
+          completedBy,
+          data.visibility,
+          completion,
+        );
+        nextCompletedDates = nextCompleted
+          ? Array.from(new Set([...nextCompletedDates, todayKey]))
+          : nextCompletedDates.filter((d) => d !== todayKey);
+        return {
+          ref: occDoc.ref,
+          id: occDoc.id,
+          data: {
+            ...occData,
+            completed: nextCompleted,
+            completedAt: nextCompleted
+              ? (occData.completedAt ?? serverTimestamp())
+              : null,
+            updatedAt: serverTimestamp(),
+          },
+        };
+      });
 
       const baseRoutineData = {
         ...existing,
@@ -433,33 +563,31 @@ export async function updateRoutine(
             ? existing.createdBy
             : user.uid,
         isPaused: Boolean(existing.isPaused),
-        completedDates: Array.isArray(existing.completedDates)
-          ? existing.completedDates
-          : [],
+        completedDates: nextCompletedDates,
         createdAt: existing.createdAt ?? serverTimestamp(),
       };
 
-      if (occDocs.length === 0) {
+      if (migratedOccs.length === 0) {
         const batch = writeBatch(firebaseDb);
         batch.set(destRef, baseRoutineData);
         batch.delete(sourceRef);
         await batch.commit();
       } else {
         // Each occurrence uses 2 ops (set + delete), so chunk by 200 to stay safely below 500-op batch limit.
-        for (let i = 0; i < occDocs.length; i += 200) {
+        for (let i = 0; i < migratedOccs.length; i += 200) {
           const batch = writeBatch(firebaseDb);
           if (i === 0) {
             batch.set(destRef, baseRoutineData);
           }
-          const chunk = occDocs.slice(i, i + 200);
-          for (const occDoc of chunk) {
+          const chunk = migratedOccs.slice(i, i + 200);
+          for (const occ of chunk) {
             batch.set(
-              doc(firebaseDb, destRef.path, "occurrences", occDoc.id),
-              occDoc.data(),
+              doc(firebaseDb, destRef.path, "occurrences", occ.id),
+              occ.data,
             );
-            batch.delete(occDoc.ref);
+            batch.delete(occ.ref);
           }
-          if (i + 200 >= occDocs.length) {
+          if (i + 200 >= migratedOccs.length) {
             batch.delete(sourceRef);
           }
           await batch.commit();
@@ -795,6 +923,7 @@ export async function setRoutinePaused(
 
     await updateDoc(targetRef, {
       isPaused,
+      pausedAt: isPaused ? serverTimestamp() : null,
       updatedAt: serverTimestamp(),
     });
 

@@ -159,7 +159,10 @@ const RoutineHistory = () => {
         style={styles.scroll}
         contentContainerStyle={[
           styles.content,
-          { paddingTop: Math.max(insets.top, 44) },
+          {
+            paddingTop: Math.max(insets.top, 44),
+            paddingBottom: Math.max(insets.bottom, 20) + 20,
+          },
         ]}
         showsVerticalScrollIndicator={false}
         refreshing={isRefetching}
