@@ -469,6 +469,20 @@ const isActivePlusRecord = (
   ) {
     return false;
   }
+  const sub =
+    record.plusSubscription && typeof record.plusSubscription === "object"
+      ? (record.plusSubscription as Record<string, unknown>)
+      : null;
+  if (sub) {
+    if (sub.status !== "active" && sub.status !== "trial") return false;
+    if (
+      typeof sub.renewsAtMs === "number" &&
+      sub.renewsAtMs > 0 &&
+      sub.renewsAtMs <= nowMs
+    ) {
+      return false;
+    }
+  }
   return true;
 };
 

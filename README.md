@@ -394,6 +394,7 @@ cd services/email-service
 npm install
 # Create services/email-service/.env with synthetic placeholders replaced by your own sandbox values:
 # PORT=3000
+# ALLOWED_ORIGINS=
 # RESEND_API_KEY=your_resend_api_key
 # RESEND_FROM=Alongio <noreply@example.com>
 # OTP_SECRET=your_random_hmac_secret
@@ -402,7 +403,7 @@ npm install
 # FIREBASE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
 npm run dev
 
-# 5. (Optional) Run the standalone utility service locally (Cloudinary photo deletion & Spark Magic AI)
+# 5. (Optional) Run the standalone utility service locally (Cloudinary photo deletion, Spark Magic AI & Alongio Plus)
 cd ../util-service
 npm install
 # Create services/util-service/.env with synthetic placeholders replaced by your own sandbox values:

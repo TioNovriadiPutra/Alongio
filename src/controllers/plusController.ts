@@ -58,7 +58,11 @@ export function useAlongioPlus() {
     }
     if (syncedCoupleRef.current === coupleId) return;
     syncedCoupleRef.current = coupleId;
-    void syncCouplePlusEntitlement();
+    void syncCouplePlusEntitlement().then((ok) => {
+      if (!ok && syncedCoupleRef.current === coupleId) {
+        syncedCoupleRef.current = null;
+      }
+    });
   }, [couple?.isPlus, coupleId, isConnected, ownPlus]);
 
   return {
@@ -89,6 +93,7 @@ export function useBillingInvoices() {
     invoices: query.data ?? [],
     isLoading: Boolean(uid) && query.isLoading,
     isRefetching: query.isRefetching,
+    isError: query.isError,
     refetch: query.refetch,
   };
 }

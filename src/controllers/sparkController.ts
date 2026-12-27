@@ -461,9 +461,12 @@ function useSparkController() {
 
   const queryClient = useQueryClient();
   const { coupleId, isConnected } = useCoupleSpace();
+  const { isPlus } = useAlongioPlus();
   const activeCoupleId = isConnected ? coupleId : null;
   const activeCoupleIdRef = useRef<string | null>(activeCoupleId);
   activeCoupleIdRef.current = activeCoupleId;
+  const isPlusRef = useRef<boolean>(isPlus);
+  isPlusRef.current = isPlus;
 
   const createSparkItemMutation = useMutation({
     mutationKey: ["createSparkItem"],
@@ -634,13 +637,13 @@ function useSparkController() {
         const result = await generateSparkMagic(input);
         if (result.usage) {
           queryClient.setQueryData(
-            sparkMagicUsageKey(uid, result.usage.monthKey),
+            sparkMagicUsageKey(uid, result.usage.monthKey, isPlusRef.current),
             result.usage,
           );
         } else {
           const nextUsage = await incrementSparkMagicUsage();
           queryClient.setQueryData(
-            sparkMagicUsageKey(uid, nextUsage.monthKey),
+            sparkMagicUsageKey(uid, nextUsage.monthKey, isPlusRef.current),
             nextUsage,
           );
         }
@@ -652,9 +655,14 @@ function useSparkController() {
             : null;
         if (errObj?.code === "QUOTA_EXCEEDED") {
           const monthKey = errObj.usage?.monthKey ?? toUtcSparkMonthKey();
+          const fallbackLimit = isPlusRef.current ? PLUS_SPARK_MAGIC_LIMIT : 3;
           queryClient.setQueryData(
-            sparkMagicUsageKey(uid, monthKey),
-            errObj.usage ?? { monthKey, usedCount: 3, limit: 3 },
+            sparkMagicUsageKey(uid, monthKey, isPlusRef.current),
+            errObj.usage ?? {
+              monthKey,
+              usedCount: fallbackLimit,
+              limit: fallbackLimit,
+            },
           );
         }
         throw err;

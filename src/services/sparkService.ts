@@ -607,7 +607,8 @@ export async function migratePendingCoupleSpark(
 
     return migrated;
   } catch (error) {
-    if (__DEV__) {
+    // Suppress benign PERMISSION_DENIED when user signs out while background migration is in flight (BUG-044).
+    if (__DEV__ && firebaseAuth.currentUser) {
       console.error("[sparkService] migratePendingCoupleSpark error:", error);
     }
     return false;

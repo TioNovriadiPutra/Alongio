@@ -33,7 +33,7 @@ const BillingInvoices = () => {
     subscription,
     renewalDateLabel,
   } = useAlongioPlus();
-  const { invoices, isRefetching, refetch } = useBillingInvoices();
+  const { invoices, isRefetching, isError, refetch } = useBillingInvoices();
 
   const offer = PLUS_OFFERS[currency];
   const isYearly = plan === "yearly";
@@ -173,7 +173,14 @@ const BillingInvoices = () => {
             <Text style={styles.pdfReadyLabel}>PDF ready</Text>
           </View>
 
-          {invoices.length === 0 ? (
+          {isError ? (
+            <View style={styles.emptyCard}>
+              <Text style={styles.emptyTitle}>Couldn’t load invoices</Text>
+              <Text style={styles.emptySub}>
+                Pull down to try again in a moment.
+              </Text>
+            </View>
+          ) : invoices.length === 0 ? (
             <View style={styles.emptyCard}>
               <Text style={styles.emptyTitle}>No invoices yet</Text>
               <Text style={styles.emptySub}>
