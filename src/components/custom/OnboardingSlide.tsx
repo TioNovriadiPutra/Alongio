@@ -173,7 +173,7 @@ const OnboardingSlide = ({
 
         <TouchableOpacity
           hitSlop={12}
-          onPress={() => nav.navigate("Register")}
+          onPress={() => nav.replace("Register")}
         >
           <Text style={styles.skip}>Skip</Text>
         </TouchableOpacity>

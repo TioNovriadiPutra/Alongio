@@ -13,6 +13,10 @@ function required(name: string): string {
 export const env = {
   port: Number(process.env.PORT ?? 3000),
   isVercel: Boolean(process.env.VERCEL),
+  allowedOrigins: (process.env.ALLOWED_ORIGINS ?? "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean),
   resendApiKey: required("RESEND_API_KEY"),
   resendFrom: required("RESEND_FROM"),
   otpSecret: required("OTP_SECRET"),

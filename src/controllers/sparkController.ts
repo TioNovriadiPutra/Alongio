@@ -4,6 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCoupleSpace } from "@src/controllers/coupleController";
 import { useTodayDailyMood } from "@src/controllers/diaryController";
 import { usePlannerTasks } from "@src/controllers/plannerController";
+import { useAlongioPlus } from "@src/controllers/plusController";
+import { PLUS_SPARK_MAGIC_LIMIT } from "@src/interfaces/plusInterface";
 import {
   calculateSparkStreak,
   CreateSparkItemInput,
@@ -26,6 +28,7 @@ import {
   ToggleSparkOptionLikeInput,
   toSparkDateKey,
   toSparkMonthKey,
+  toUtcSparkMonthKey,
   UpdateSparkItemInput,
   UpdateSparkItemStatusInput,
 } from "@src/interfaces/sparkInterface";
@@ -41,6 +44,7 @@ import {
   getSparkItems,
   getSparkMagicUsage,
   incrementSparkMagicUsage,
+  markDailySparkSavedToDiary,
   migratePendingCoupleSpark,
   reactToDailySparkAnswer,
   reactToSparkItem,
@@ -80,10 +84,14 @@ export const sparkArchiveKey = (
   uid: string | null,
   coupleId: string | null,
   mode: SparkSpaceTab,
-) => ["sparkArchive", uid, coupleId, mode] as const;
+  isPlus = false,
+) => ["sparkArchive", uid, coupleId, mode, isPlus ? "plus" : "free"] as const;
 
-export const sparkMagicUsageKey = (uid: string | null, monthKey: string) =>
-  ["sparkMagicUsage", uid, monthKey] as const;
+export const sparkMagicUsageKey = (
+  uid: string | null,
+  monthKey: string,
+  isPlus = false,
+) => ["sparkMagicUsage", uid, monthKey, isPlus ? "plus" : "free"] as const;
 
 export const monthlyWrappedKey = (
   uid: string | null,
@@ -101,6 +109,12 @@ const RATE_LIMIT_MESSAGE = "Too many actions, please try again later.";
 let sparkTapTimestamps: number[] = [];
 let sparkTapBlockedUntil = 0;
 let lastRateLimitToastAt = 0;
+
+export const resetSparkTapRateLimit = () => {
+  sparkTapTimestamps = [];
+  sparkTapBlockedUntil = 0;
+  lastRateLimitToastAt = 0;
+};
 
 // shortcut: client-side in-memory rate limit resets on app restart; enforce server-side if moved behind a backend
 const allowSparkTapAction = (now = Date.now()): boolean => {
@@ -369,12 +383,13 @@ export function usePendingCoupleSpark(options?: { live?: boolean }) {
 export function useSparkArchive(mode: SparkSpaceTab) {
   const uid = useAuthStore((state) => state.user?.uid ?? null);
   const { coupleId, isConnected } = useCoupleSpace();
+  const { isPlus } = useAlongioPlus();
   const activeCoupleId = isConnected ? coupleId : null;
   const enabled = Boolean(uid) && (mode === "personal" || Boolean(activeCoupleId));
 
   const query = useQuery<DailySparkRecord[]>({
-    queryKey: sparkArchiveKey(uid, activeCoupleId, mode),
-    queryFn: () => getDailySparkArchive(mode, activeCoupleId, 14),
+    queryKey: sparkArchiveKey(uid, activeCoupleId, mode, isPlus),
+    queryFn: () => getDailySparkArchive(mode, activeCoupleId, isPlus ? null : 14),
     enabled,
     staleTime: 60_000,
     retry: false,
@@ -391,17 +406,22 @@ export function useSparkArchive(mode: SparkSpaceTab) {
 
 export function useSparkMagicUsage() {
   const uid = useAuthStore((state) => state.user?.uid ?? null);
-  const monthKey = toSparkMonthKey();
+  const { isPlus } = useAlongioPlus();
+  const monthKey = toUtcSparkMonthKey();
 
   const query = useQuery<SparkMagicUsage>({
-    queryKey: sparkMagicUsageKey(uid, monthKey),
+    queryKey: sparkMagicUsageKey(uid, monthKey, isPlus),
     queryFn: getSparkMagicUsage,
     enabled: Boolean(uid),
     staleTime: 60_000,
     retry: false,
   });
 
-  const usage = query.data ?? { monthKey, usedCount: 0, limit: 3 };
+  const usage = query.data ?? {
+    monthKey,
+    usedCount: 0,
+    limit: isPlus ? PLUS_SPARK_MAGIC_LIMIT : 3,
+  };
   const remaining = Math.max(0, usage.limit - usage.usedCount);
 
   return {
@@ -447,15 +467,21 @@ function useSparkController() {
 
   const createSparkItemMutation = useMutation({
     mutationKey: ["createSparkItem"],
-    mutationFn: (body: CreateSparkItemInput) =>
+    mutationFn: ({ body }: { body: CreateSparkItemInput; silent?: boolean }) =>
       createSparkItem(body, activeCoupleIdRef.current),
-    onSuccess: (response) => {
+    onSuccess: (response, variables) => {
       void queryClient.invalidateQueries({
         queryKey: sparkItemsKey(uid, activeCoupleIdRef.current),
       });
-      showToast("success", response.message);
+      if (!variables.silent) {
+        showToast("success", response.message);
+      }
     },
-    onError: (error) => showToast("failed", error.message),
+    onError: (error, variables) => {
+      if (!variables.silent) {
+        showToast("failed", error.message);
+      }
+    },
   });
 
   const updateSparkItemMutation = useMutation({
@@ -625,7 +651,7 @@ function useSparkController() {
             ? (err as { code?: string; usage?: SparkMagicUsage })
             : null;
         if (errObj?.code === "QUOTA_EXCEEDED") {
-          const monthKey = errObj.usage?.monthKey ?? toSparkMonthKey();
+          const monthKey = errObj.usage?.monthKey ?? toUtcSparkMonthKey();
           queryClient.setQueryData(
             sparkMagicUsageKey(uid, monthKey),
             errObj.usage ?? { monthKey, usedCount: 3, limit: 3 },
@@ -651,9 +677,39 @@ function useSparkController() {
       body: CreateSparkItemInput,
       onSuccess?: (item?: SparkItem) => void,
     ) =>
-      createSparkItemMutation.mutate(body, {
-        onSuccess: (response) => onSuccess?.(response.data ?? undefined),
+      createSparkItemMutation.mutate(
+        { body },
+        {
+          onSuccess: (response) => onSuccess?.(response.data ?? undefined),
+        },
+      ),
+    createSparkItemAsync: (
+      body: CreateSparkItemInput,
+      options?: { silent?: boolean },
+    ) =>
+      createSparkItemMutation.mutateAsync({
+        body,
+        silent: options?.silent,
       }),
+    markDailySparkSavedToDiaryService: (
+      dateKey: string,
+      mode: SparkSpaceTab,
+      diaryId: string,
+    ) => {
+      void markDailySparkSavedToDiary(
+        dateKey,
+        mode,
+        diaryId,
+        activeCoupleIdRef.current,
+      ).then(() => {
+        void queryClient.invalidateQueries({
+          queryKey: dailySparkKey(uid, activeCoupleIdRef.current, mode, dateKey),
+        });
+        void queryClient.invalidateQueries({
+          queryKey: sparkArchiveKey(uid, activeCoupleIdRef.current, mode),
+        });
+      });
+    },
     isCreatingSparkItem: createSparkItemMutation.isPending,
     updateSparkItemService: (
       body: UpdateSparkItemInput,

@@ -8,11 +8,13 @@ import { AddDiaryEntryRouteProp } from "@src/utils/navigation";
 const AddDiaryEntry = () => {
   const route = useRoute<AddDiaryEntryRouteProp>();
   const { createDiaryEntryService } = useDiaryController();
-  const { updateSparkStatusService } = useSparkController();
+  const { updateSparkStatusService, markDailySparkSavedToDiaryService } =
+    useSparkController();
 
   const initialValues: Partial<DiaryFormValues> | undefined =
     route.params?.prefill;
   const sourceSpark = route.params?.sourceSpark;
+  const sourceDailySpark = route.params?.sourceDailySpark;
 
   const handleSaveEntry = (values: DiaryFormValues) => {
     createDiaryEntryService(
@@ -31,6 +33,13 @@ const AddDiaryEntry = () => {
             status: "done",
             linkedDiaryId: entryId ?? null,
           });
+        }
+        if (sourceDailySpark && entryId) {
+          markDailySparkSavedToDiaryService(
+            sourceDailySpark.dateKey,
+            sourceDailySpark.mode,
+            entryId,
+          );
         }
       },
     );

@@ -28,6 +28,7 @@ import { useAuthStore } from "@src/stores/authStore";
 import { useLoading, useTaskSync, useToast } from "@src/stores/pageStore";
 import { AppNavigationProp } from "@src/utils/navigation";
 import {
+  buildTaskReminderFingerprint,
   cancelTaskReminder,
   syncAllTaskReminders,
   syncTaskReminder,
@@ -42,7 +43,7 @@ const toggleTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const toggleBaselines = new Map<string, boolean>();
 const pendingToggleStates = new Map<string, boolean>();
 
-const clearAllPendingToggles = () => {
+export const clearAllPendingToggles = () => {
   toggleTimers.forEach((timer) => clearTimeout(timer));
   toggleTimers.clear();
   toggleBaselines.clear();
@@ -55,6 +56,7 @@ export function usePlannerTasks(options?: { live?: boolean }) {
   const [subEpoch, setSubEpoch] = useState(0);
 
   const uid = useAuthStore((state) => state.user?.uid ?? null);
+  const userMode = useAuthStore((state) => state.profile?.mode ?? "couple");
   const taskRemindersEnabled = useAuthStore(
     (state) => state.profile?.notifications.taskReminders ?? true,
   );
@@ -126,12 +128,13 @@ export function usePlannerTasks(options?: { live?: boolean }) {
 
   useEffect(() => {
     if (!isLive || !uid || !query.data) return;
-    const syncKey = `${uid}:${activeCoupleId ?? "personal"}:${taskRemindersEnabled}`;
-    // Only bulk-resync on initial load or preference flip; individual mutations sync their own reminder.
+    const includeShared = Boolean(activeCoupleId) && userMode !== "personal";
+    const fingerprint = buildTaskReminderFingerprint(query.data, includeShared);
+    const syncKey = `${uid}:${activeCoupleId ?? "personal"}:${includeShared}:${taskRemindersEnabled}:${fingerprint}`;
     if (lastBulkSyncKeyRef.current === syncKey) return;
     lastBulkSyncKeyRef.current = syncKey;
-    void syncAllTaskReminders(query.data, taskRemindersEnabled);
-  }, [activeCoupleId, isLive, query.data, taskRemindersEnabled, uid]);
+    void syncAllTaskReminders(query.data, taskRemindersEnabled, includeShared);
+  }, [activeCoupleId, isLive, query.data, taskRemindersEnabled, uid, userMode]);
 
   return {
     tasks: query.data ?? [],
@@ -167,23 +170,32 @@ function usePlannerController() {
 
   const isTaskRemindersEnabled = () =>
     useAuthStore.getState().profile?.notifications.taskReminders ?? true;
+  const shouldIncludeSharedReminders = () =>
+    Boolean(activeCoupleIdRef.current) &&
+    useAuthStore.getState().profile?.mode !== "personal";
 
   const createTaskMutation = useMutation({
     mutationKey: ["createTask"],
-    mutationFn: (body: CreateTaskInput) =>
-      createTask(body, activeCoupleIdRef.current),
+    mutationFn: ({
+      body,
+    }: {
+      body: CreateTaskInput;
+      onCreated?: (taskId?: string) => void;
+    }) => createTask(body, activeCoupleIdRef.current),
     onMutate: showLoading,
     onSettled: hideLoading,
-    onSuccess: (response) => {
+    onSuccess: (response, variables) => {
       if (response.data) {
         void syncTaskReminder(response.data, {
           enabled: isTaskRemindersEnabled(),
+          includeShared: shouldIncludeSharedReminders(),
           requestIfUndetermined: true,
         });
       }
       queryClient.invalidateQueries({
         queryKey: plannerTasksKey(uid, activeCoupleIdRef.current),
       });
+      variables.onCreated?.(response.data?.id);
       showToast("success", response.message);
       nav.goBack();
     },
@@ -222,9 +234,11 @@ function usePlannerController() {
           reminder: data.reminder,
           notes: data.notes.trim(),
           isCompleted: existing?.isCompleted ?? false,
+          visibility: data.visibility,
         },
         {
           enabled: isTaskRemindersEnabled(),
+          includeShared: shouldIncludeSharedReminders(),
           requestIfUndetermined: true,
         },
       );
@@ -257,7 +271,10 @@ function usePlannerController() {
       if (task) {
         void syncTaskReminder(
           { ...task, isCompleted: false },
-          { enabled: isTaskRemindersEnabled() },
+          {
+            enabled: isTaskRemindersEnabled(),
+            includeShared: shouldIncludeSharedReminders(),
+          },
         );
       }
     },
@@ -302,7 +319,7 @@ function usePlannerController() {
         queryKey: plannerTasksKey(uid, activeCoupleIdRef.current),
       });
       showToast("success", response.message);
-      nav.navigate("MainApp", { screen: "Plans" });
+      nav.popTo("MainApp", { screen: "Plans" });
     },
     onError: (error) => showToast("failed", error.message),
   });
@@ -392,10 +409,7 @@ function usePlannerController() {
     createTaskService: (
       body: CreateTaskInput,
       onCreated?: (taskId?: string) => void,
-    ) =>
-      createTaskMutation.mutate(body, {
-        onSuccess: (response) => onCreated?.(response.data?.id),
-      }),
+    ) => createTaskMutation.mutate({ body, onCreated }),
     updateTaskService: (body: UpdateTaskInput) =>
       updateTaskMutation.mutate(body),
     toggleTaskService,

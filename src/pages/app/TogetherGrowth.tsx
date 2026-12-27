@@ -41,7 +41,7 @@ const TogetherGrowth = () => {
     isEmpty,
     newlyEarnedAchievement,
     clearNewlyEarnedAchievement,
-  } = useTogetherGrowth({ live: true });
+  } = useTogetherGrowth({ live: true, autoAward: true });
   const trackWidth = useSharedValue(0);
   const progress = useSharedValue(0);
 
@@ -55,7 +55,7 @@ const TogetherGrowth = () => {
   };
 
   const handleBackToRoutines = () => {
-    nav.navigate("MainApp", { screen: "Plans", params: { tab: "routines" } });
+    nav.popTo("MainApp", { screen: "Plans", params: { tab: "routines" } });
   };
 
   const handleTrackLayout = (event: LayoutChangeEvent) => {

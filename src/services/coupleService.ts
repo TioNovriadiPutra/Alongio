@@ -19,6 +19,10 @@ import {
   GrowthAchievement,
   isInviteExpired,
 } from "@src/interfaces/coupleInterface";
+import {
+  isSubscriptionActive,
+  parsePlusSubscription,
+} from "@src/interfaces/plusInterface";
 import type { TogetherGrowthMonthSummary } from "@src/interfaces/routineInterface";
 import { ResType } from "@src/interfaces/responseInterface";
 import { migratePendingCoupleSpark } from "@src/services/sparkService";
@@ -151,6 +155,11 @@ const mapCoupleDoc = (
 
   const status: CoupleSpaceStatus =
     data.status === "disconnected" ? "disconnected" : "active";
+  const plusSubscription = parsePlusSubscription(data.plusSubscription);
+  const isPlus =
+    status === "active" &&
+    data.isPlus === true &&
+    (plusSubscription ? isSubscriptionActive(plusSubscription) : true);
 
   return {
     id,
@@ -158,6 +167,8 @@ const mapCoupleDoc = (
     members,
     status,
     growth: parseGrowth(data.growth),
+    isPlus,
+    plusSubscription,
   };
 };
 
@@ -261,9 +272,11 @@ export async function getOrCreateCoupleInvite(): Promise<
 
     throw new Error("Couldn't generate an invitation code. Please try again.");
   } catch (error) {
-    throw mapError(
-      error,
-      "Couldn't prepare your invitation code. Please try again.",
+    throw new Error(
+      mapError(
+        error,
+        "Couldn't prepare your invitation code. Please try again.",
+      ),
     );
   }
 }
@@ -311,34 +324,47 @@ export async function cancelCoupleInvite(code: string): Promise<ResType> {
     if (!user) throw { status: 401 };
 
     const normalized = code.trim().toUpperCase();
-    const batch = writeBatch(firebaseDb);
+    const profileRef = doc(firebaseDb, "profiles", user.uid);
+    const inviteRef = normalized
+      ? doc(firebaseDb, "coupleInvites", normalized)
+      : null;
 
-    if (normalized) {
-      batch.set(
-        doc(firebaseDb, "coupleInvites", normalized),
+    await runTransaction(firebaseDb, async (tx) => {
+      if (inviteRef) {
+        const inviteSnap = await tx.get(inviteRef);
+        const inviteData = inviteSnap.exists()
+          ? (inviteSnap.data() as Record<string, unknown>)
+          : null;
+        // Rules require status == "pending" for invite updates.
+        if (
+          inviteSnap.exists() &&
+          inviteData?.inviterUid === user.uid &&
+          inviteData?.status === "pending"
+        ) {
+          tx.update(inviteRef, {
+            status: "canceled",
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      tx.set(
+        profileRef,
         {
-          status: "canceled",
+          activeInviteCode: null,
           updatedAt: serverTimestamp(),
         },
         { merge: true },
       );
-    }
+    });
 
-    batch.set(
-      doc(firebaseDb, "profiles", user.uid),
-      {
-        activeInviteCode: null,
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    );
-
-    await batch.commit();
     return successResponse("Invitation canceled");
   } catch (error) {
-    throw mapError(
-      error,
-      "Couldn't cancel your invitation. Please try again.",
+    throw new Error(
+      mapError(
+        error,
+        "Couldn't cancel your invitation. Please try again.",
+      ),
     );
   }
 }
@@ -383,7 +409,9 @@ export async function lookupCoupleInvite(
     return successResponse("Invitation found.", invite);
   } catch (error) {
     if (error instanceof CoupleLookupError) throw error;
-    throw mapError(error, "Couldn't check that code. Please try again.");
+    throw new Error(
+      mapError(error, "Couldn't check that code. Please try again."),
+    );
   }
 }
 
@@ -421,6 +449,16 @@ export async function acceptCoupleInvite(
         );
       }
 
+      const oldInviteCode =
+        typeof acceptorData.activeInviteCode === "string"
+          ? acceptorData.activeInviteCode.trim().toUpperCase()
+          : "";
+      const oldInviteRef =
+        oldInviteCode && oldInviteCode !== code
+          ? doc(firebaseDb, "coupleInvites", oldInviteCode)
+          : null;
+      const oldInviteSnap = oldInviteRef ? await tx.get(oldInviteRef) : null;
+
       if (!inviteSnap.exists()) {
         throw new CoupleLookupError("invalid", "That code couldn’t be found.");
       }
@@ -455,7 +493,25 @@ export async function acceptCoupleInvite(
           ? acceptorData.profile_pic
           : null;
 
+      // Cancel acceptor's own pending invite atomically to prevent split-brain second couples.
+      if (oldInviteRef && oldInviteSnap?.exists()) {
+        const oldInviteData = (oldInviteSnap.data() ?? {}) as Record<
+          string,
+          unknown
+        >;
+        if (
+          oldInviteData.inviterUid === user.uid &&
+          oldInviteData.status === "pending"
+        ) {
+          tx.update(oldInviteRef, {
+            status: "canceled",
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
       tx.set(coupleRef, {
+        inviteCode: code,
         memberUids: [invite.inviterUid, user.uid],
         members: {
           [invite.inviterUid]: {
@@ -502,14 +558,16 @@ export async function acceptCoupleInvite(
       };
     });
 
-    void migratePendingCoupleSpark(result.coupleId);
+    await migratePendingCoupleSpark(result.coupleId);
 
     return successResponse("You’re connected!", result);
   } catch (error) {
     if (error instanceof CoupleLookupError) throw error;
-    throw mapError(
-      error,
-      "Couldn't connect with your partner. Please try again.",
+    throw new Error(
+      mapError(
+        error,
+        "Couldn't connect with your partner. Please try again.",
+      ),
     );
   }
 }
@@ -531,7 +589,7 @@ export async function syncAcceptedCoupleInvite(
     { merge: true },
   );
 
-  void migratePendingCoupleSpark(coupleId);
+  await migratePendingCoupleSpark(coupleId);
 }
 
 export async function fetchCoupleSpace(
@@ -551,6 +609,7 @@ export async function fetchCoupleSpace(
 export function subscribeCoupleSpace(
   coupleId: string,
   onChange: (couple: CoupleSpace | null) => void,
+  onError?: (error: unknown) => void,
 ): () => void {
   return onSnapshot(
     doc(firebaseDb, "couples", coupleId),
@@ -563,8 +622,15 @@ export function subscribeCoupleSpace(
         mapCoupleDoc(snap.id, (snap.data() ?? {}) as Record<string, unknown>),
       );
     },
-    () => {
-      onChange(null);
+    (error) => {
+      if (__DEV__) {
+        console.error("[coupleService] subscribeCoupleSpace error:", error);
+      }
+      if (onError) {
+        onError(error);
+      } else {
+        onChange(null);
+      }
     },
   );
 }
@@ -576,37 +642,44 @@ export async function disconnectCoupleSpace(
     const user = firebaseAuth.currentUser;
     if (!user) throw { status: 401 };
 
-    const batch = writeBatch(firebaseDb);
+    const profileRef = doc(firebaseDb, "profiles", user.uid);
+    const coupleRef = coupleId ? doc(firebaseDb, "couples", coupleId) : null;
 
-    if (coupleId) {
-      batch.set(
-        doc(firebaseDb, "couples", coupleId),
+    await runTransaction(firebaseDb, async (tx) => {
+      if (coupleRef) {
+        const coupleSnap = await tx.get(coupleRef);
+        const currentStatus = coupleSnap.exists()
+          ? (coupleSnap.data() as Record<string, unknown> | undefined)?.status
+          : null;
+        // Rules only allow updating couples/{coupleId} while status == "active".
+        if (coupleSnap.exists() && currentStatus === "active") {
+          tx.update(coupleRef, {
+            status: "disconnected",
+            disconnectedBy: user.uid,
+            disconnectedAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      tx.set(
+        profileRef,
         {
-          status: "disconnected",
-          disconnectedBy: user.uid,
-          disconnectedAt: serverTimestamp(),
+          coupleId: null,
+          mode: "personal",
           updatedAt: serverTimestamp(),
         },
         { merge: true },
       );
-    }
+    });
 
-    batch.set(
-      doc(firebaseDb, "profiles", user.uid),
-      {
-        coupleId: null,
-        mode: "personal",
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    );
-
-    await batch.commit();
     return successResponse("You’re no longer connected.");
   } catch (error) {
-    throw mapError(
-      error,
-      "Couldn't disconnect right now. Please try again.",
+    throw new Error(
+      mapError(
+        error,
+        "Couldn't disconnect right now. Please try again.",
+      ),
     );
   }
 }

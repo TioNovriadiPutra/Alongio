@@ -16,9 +16,11 @@ import {
   ScreenHeader,
 } from "@src/components/shared";
 import { SparkFormSheet } from "@src/components/custom";
+import { useAlongioPlus } from "@src/controllers/plusController";
 import useSparkController, {
   useSparkItems,
 } from "@src/controllers/sparkController";
+import { FREE_SPARK_LIST_CAP } from "@src/interfaces/plusInterface";
 import {
   CreateSparkItemInput,
   formatSparkItemMeta,
@@ -30,6 +32,7 @@ import {
   STARTER_SPARK_IDEAS,
 } from "@src/interfaces/sparkInterface";
 import { useAuthStore } from "@src/stores/authStore";
+import { useToast } from "@src/stores/pageStore";
 import { colors } from "@src/styles/colors";
 import {
   AppNavigationProp,
@@ -49,11 +52,13 @@ const SparkList = () => {
   const [showCreateSheet, setShowCreateSheet] = useState(false);
 
   const uid = useAuthStore((state) => state.user?.uid ?? null);
+  const showToast = useToast((state) => state.showToast);
 
   const nav = useNavigation<AppNavigationProp>();
   const route = useRoute<SparkListRouteProp>();
   const insets = useSafeAreaInsets();
   const isFocused = useIsFocused();
+  const { isPlus } = useAlongioPlus();
 
   const tab = route.params?.tab ?? "personal";
   const isShared = tab === "shared";
@@ -88,9 +93,19 @@ const SparkList = () => {
     return { activeCount, plannedCount };
   }, [scopedItems]);
 
+  const isAtFreeCap = !isPlus && counts.activeCount >= FREE_SPARK_LIST_CAP;
+
   const handleOpenCreate = useCallback(() => {
+    if (isAtFreeCap) {
+      showToast(
+        "info",
+        `Free lists hold up to ${FREE_SPARK_LIST_CAP} active sparks. Unlock unlimited in Plus.`,
+      );
+      nav.navigate("AlongioPlusPaywall");
+      return;
+    }
     setShowCreateSheet(true);
-  }, []);
+  }, [isAtFreeCap, nav, showToast]);
 
   const handleCloseCreate = useCallback(() => {
     setShowCreateSheet(false);
@@ -108,13 +123,28 @@ const SparkList = () => {
   const handleAddStarter = useCallback(
     (idea: { title: string; category: SparkItem["category"] }) => {
       if (isCreatingSparkItem) return;
+      if (isAtFreeCap) {
+        showToast(
+          "info",
+          `Free lists hold up to ${FREE_SPARK_LIST_CAP} active sparks. Unlock unlimited in Plus.`,
+        );
+        nav.navigate("AlongioPlusPaywall");
+        return;
+      }
       createSparkItemService({
         title: idea.title,
         category: idea.category,
         visibility: isShared ? "Shared" : "Personal",
       });
     },
-    [createSparkItemService, isCreatingSparkItem, isShared],
+    [
+      createSparkItemService,
+      isAtFreeCap,
+      isCreatingSparkItem,
+      isShared,
+      nav,
+      showToast,
+    ],
   );
 
   const handleOpenDetail = useCallback(
@@ -541,9 +571,6 @@ const SparkList = () => {
 
       {showCreateSheet && (
         <SparkFormSheet
-          initialValues={{
-            visibility: isShared ? "Shared" : "Personal",
-          }}
           isSaving={isCreatingSparkItem}
           onSubmit={handleCreateItem}
           onClose={handleCloseCreate}

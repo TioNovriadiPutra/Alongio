@@ -17,6 +17,11 @@ import {
   writeBatch,
 } from "@react-native-firebase/firestore";
 import type { VisibilityOptionValue } from "@src/components/shared/VisibilityPickerSheet";
+import {
+  isSubscriptionActive,
+  parsePlusSubscription,
+  PLUS_SPARK_MAGIC_LIMIT,
+} from "@src/interfaces/plusInterface";
 import { ResType } from "@src/interfaces/responseInterface";
 import {
   CreateSparkItemInput,
@@ -49,6 +54,7 @@ import {
   ToggleSparkOptionLikeInput,
   toSparkDateKey,
   toSparkMonthKey,
+  toUtcSparkMonthKey,
   UpdateSparkItemInput,
   UpdateSparkItemStatusInput,
   VALID_SPARK_CATEGORIES,
@@ -253,7 +259,7 @@ export async function getDailySpark(
     if (__DEV__) {
       console.error("[sparkService] getDailySpark error:", error);
     }
-    throw mapError(error, "Couldn't load today's spark.");
+    throw new Error(mapError(error, "Couldn't load today's spark."));
   }
 }
 
@@ -338,7 +344,7 @@ export async function getRecentDailySparkDates(
 export async function getDailySparkArchive(
   mode: SparkSpaceTab,
   coupleId: string | null,
-  maxDays = 14,
+  maxDays: number | null = 14,
 ): Promise<DailySparkRecord[]> {
   try {
     const user = firebaseAuth.currentUser;
@@ -352,16 +358,19 @@ export async function getDailySparkArchive(
         : userDailySparksCollection(user.uid);
 
     const snap = await getDocs(
-      query(col, orderBy("updatedAt", "desc"), limit(30)),
+      query(col, orderBy("updatedAt", "desc"), limit(maxDays === null ? 200 : 30)),
     );
 
-    const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate() - maxDays);
-    const cutoffKey = toSparkDateKey(cutoff);
+    let cutoffKey: string | null = null;
+    if (maxDays !== null) {
+      const cutoff = new Date();
+      cutoff.setDate(cutoff.getDate() - maxDays);
+      cutoffKey = toSparkDateKey(cutoff);
+    }
 
     const records: DailySparkRecord[] = [];
     snap.docs.forEach((docSnap) => {
-      if (docSnap.id < cutoffKey) return;
+      if (cutoffKey && docSnap.id < cutoffKey) return;
       const mapped = mapDailySparkDoc(
         docSnap.id,
         docSnap.data() as Record<string, unknown>,
@@ -391,7 +400,7 @@ export async function getDailySparkArchive(
     if (__DEV__) {
       console.error("[sparkService] getDailySparkArchive error:", error);
     }
-    throw mapError(error, "Couldn't load your Spark Archive.");
+    throw new Error(mapError(error, "Couldn't load your Spark Archive."));
   }
 }
 
@@ -500,7 +509,9 @@ export async function savePendingCoupleSpark(
     if (__DEV__) {
       console.error("[sparkService] savePendingCoupleSpark error:", error);
     }
-    throw mapError(error, "Couldn't seal your spark right now. Please try again.");
+    throw new Error(
+      mapError(error, "Couldn't seal your spark right now. Please try again."),
+    );
   }
 }
 
@@ -512,31 +523,43 @@ export async function migratePendingCoupleSpark(
     if (!user || !coupleId) return false;
 
     const pendingRef = pendingCoupleSparkRef(user.uid);
-    const pendingSnap = await getDoc(pendingRef);
-    if (!pendingSnap.exists()) return false;
-
-    const pending = pendingSnap.data() as Record<string, unknown>;
-    const answerText =
-      typeof pending.answerText === "string" ? pending.answerText.trim() : "";
-    if (!answerText) {
-      await deleteDoc(pendingRef);
-      return false;
-    }
-
     const dateKey = toSparkDateKey();
     const coupleDailyRef = doc(coupleDailySparksCollection(coupleId), dateKey);
 
-    await runTransaction(firebaseDb, async (tx) => {
-      const dailySnap = await tx.get(coupleDailyRef);
+    const migrated = await runTransaction(firebaseDb, async (tx) => {
+      const [pendingSnap, dailySnap] = await Promise.all([
+        tx.get(pendingRef),
+        tx.get(coupleDailyRef),
+      ]);
+      if (!pendingSnap.exists()) return false;
+
+      const pending = (pendingSnap.data() ?? {}) as Record<string, unknown>;
+      const answerText =
+        typeof pending.answerText === "string" ? pending.answerText.trim() : "";
+      if (!answerText) {
+        tx.delete(pendingRef);
+        return false;
+      }
+
       const existing = dailySnap.exists()
         ? (dailySnap.data() as Record<string, unknown>)
         : null;
+      const existingPromptId =
+        typeof existing?.promptId === "string" ? existing.promptId.trim() : "";
+      const pendingPromptId =
+        typeof pending.promptId === "string" ? pending.promptId.trim() : "";
+
+      // Never merge an answer sealed for a different prompt onto today's active couple spark.
+      if (existingPromptId && pendingPromptId && existingPromptId !== pendingPromptId) {
+        tx.delete(pendingRef);
+        return false;
+      }
+
       const existingAnswers =
         existing?.answers && typeof existing.answers === "object"
           ? { ...(existing.answers as Record<string, unknown>) }
           : {};
 
-      // Keep any existing partner answer and merge this user's sealed answer.
       if (!existingAnswers[user.uid]) {
         existingAnswers[user.uid] = {
           text: answerText,
@@ -551,12 +574,7 @@ export async function migratePendingCoupleSpark(
       tx.set(
         coupleDailyRef,
         {
-          promptId:
-            typeof existing?.promptId === "string" && existing.promptId
-              ? existing.promptId
-              : typeof pending.promptId === "string"
-                ? pending.promptId
-                : "",
+          promptId: existingPromptId || pendingPromptId,
           deckId:
             typeof existing?.deckId === "string" && existing.deckId
               ? existing.deckId
@@ -575,18 +593,19 @@ export async function migratePendingCoupleSpark(
         },
         { merge: true },
       );
+
+      tx.delete(pendingRef);
+      return true;
     });
 
-    await deleteDoc(pendingRef);
-
-    if (__DEV__) {
+    if (__DEV__ && migrated) {
       console.log("[sparkService] migrated pendingCoupleSpark to couple:", {
         coupleId,
         dateKey,
       });
     }
 
-    return true;
+    return migrated;
   } catch (error) {
     if (__DEV__) {
       console.error("[sparkService] migratePendingCoupleSpark error:", error);
@@ -647,6 +666,9 @@ export async function submitDailySparkAnswer(
           : {};
 
       const prevMine = existingAnswers[user.uid];
+      if (Boolean(existing?.isRevealed) && prevMine) {
+        throw new Error("Today’s spark is already unlocked.");
+      }
       existingAnswers[user.uid] = {
         text: answerText,
         answeredAt: prevMine?.answeredAt ?? serverTimestamp(),
@@ -698,7 +720,15 @@ export async function submitDailySparkAnswer(
     if (__DEV__) {
       console.error("[sparkService] submitDailySparkAnswer error:", error);
     }
-    throw mapError(error, "Couldn't save your answer. Please try again.");
+    if (
+      error instanceof Error &&
+      error.message === "Today’s spark is already unlocked."
+    ) {
+      throw error;
+    }
+    throw new Error(
+      mapError(error, "Couldn't save your answer. Please try again."),
+    );
   }
 }
 
@@ -731,7 +761,9 @@ export async function reactToDailySparkAnswer(
     if (__DEV__) {
       console.error("[sparkService] reactToDailySparkAnswer error:", error);
     }
-    throw mapError(error, "Couldn't update your reaction. Please try again.");
+    throw new Error(
+      mapError(error, "Couldn't update your reaction. Please try again."),
+    );
   }
 }
 
@@ -777,7 +809,7 @@ export async function getSparkItems(
     if (__DEV__) {
       console.error("[sparkService] getSparkItems error:", error);
     }
-    throw mapError(error, "Couldn't load your Spark List.");
+    throw new Error(mapError(error, "Couldn't load your Spark List."));
   }
 }
 
@@ -925,7 +957,9 @@ export async function createSparkItem(
     if (__DEV__) {
       console.error("[sparkService] createSparkItem error:", error);
     }
-    throw mapError(error, "Couldn't save your spark idea. Please try again.");
+    throw new Error(
+      mapError(error, "Couldn't save your spark idea. Please try again."),
+    );
   }
 }
 
@@ -1036,7 +1070,9 @@ export async function updateSparkItem(
     if (__DEV__) {
       console.error("[sparkService] updateSparkItem error:", error);
     }
-    throw mapError(error, "Couldn't update your spark idea. Please try again.");
+    throw new Error(
+      mapError(error, "Couldn't update your spark idea. Please try again."),
+    );
   }
 }
 
@@ -1060,7 +1096,9 @@ export async function deleteSparkItem(
     if (__DEV__) {
       console.error("[sparkService] deleteSparkItem error:", error);
     }
-    throw mapError(error, "Couldn't remove your spark idea. Please try again.");
+    throw new Error(
+      mapError(error, "Couldn't remove your spark idea. Please try again."),
+    );
   }
 }
 
@@ -1102,7 +1140,9 @@ export async function updateSparkItemStatus(
     if (__DEV__) {
       console.error("[sparkService] updateSparkItemStatus error:", error);
     }
-    throw mapError(error, "Couldn't update status right now. Please try again.");
+    throw new Error(
+      mapError(error, "Couldn't update status right now. Please try again."),
+    );
   }
 }
 
@@ -1141,7 +1181,9 @@ export async function toggleSparkItemFavorite(
     if (__DEV__) {
       console.error("[sparkService] toggleSparkItemFavorite error:", error);
     }
-    throw mapError(error, "Couldn't update vote right now. Please try again.");
+    throw new Error(
+      mapError(error, "Couldn't update vote right now. Please try again."),
+    );
   }
 }
 
@@ -1188,7 +1230,9 @@ export async function reactToSparkItem(
     if (__DEV__) {
       console.error("[sparkService] reactToSparkItem error:", error);
     }
-    throw mapError(error, "Couldn't update reaction right now. Please try again.");
+    throw new Error(
+      mapError(error, "Couldn't update reaction right now. Please try again."),
+    );
   }
 }
 
@@ -1238,7 +1282,9 @@ export async function toggleSparkOptionLike(
     if (__DEV__) {
       console.error("[sparkService] toggleSparkOptionLike error:", error);
     }
-    throw mapError(error, "Couldn't update your pick right now. Please try again.");
+    throw new Error(
+      mapError(error, "Couldn't update your pick right now. Please try again."),
+    );
   }
 }
 
@@ -1390,32 +1436,63 @@ const buildLocalSparkMagicFallback = (
   return { kind: "ideas", source: "curated", ideas };
 };
 
-export async function getSparkMagicUsage(): Promise<SparkMagicUsage> {
-  const monthKey = toSparkMonthKey();
+export async function markDailySparkSavedToDiary(
+  dateKey: string,
+  mode: SparkSpaceTab,
+  diaryId: string,
+  coupleId: string | null,
+): Promise<void> {
+  const user = firebaseAuth.currentUser;
+  if (!user || !dateKey || !diaryId) return;
+  if (mode === "shared" && !coupleId) return;
+
+  const targetRef =
+    mode === "shared" && coupleId
+      ? doc(coupleDailySparksCollection(coupleId), dateKey)
+      : doc(userDailySparksCollection(user.uid), dateKey);
+
   try {
-    const user = firebaseAuth.currentUser;
-    if (!user) {
-      return { monthKey, usedCount: 0, limit: FREE_SPARK_MAGIC_LIMIT };
-    }
-
-    const baseUrl = process.env.EXPO_PUBLIC_UTIL_SERVICE_URL?.trim().replace(
-      /\/+$/,
-      "",
+    await setDoc(
+      targetRef,
+      { savedToDiaryId: diaryId, updatedAt: serverTimestamp() },
+      { merge: true },
     );
+  } catch (error) {
+    if (__DEV__) {
+      console.error("[sparkService] markDailySparkSavedToDiary error:", error);
+    }
+  }
+}
 
-    if (baseUrl) {
+export async function getSparkMagicUsage(): Promise<SparkMagicUsage> {
+  const monthKey = toUtcSparkMonthKey();
+  const user = firebaseAuth.currentUser;
+  if (!user) {
+    return { monthKey, usedCount: 0, limit: FREE_SPARK_MAGIC_LIMIT };
+  }
+
+  const baseUrl = process.env.EXPO_PUBLIC_UTIL_SERVICE_URL?.trim().replace(
+    /\/+$/,
+    "",
+  );
+
+  if (baseUrl) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 12_000);
+    try {
       const idToken = await user.getIdToken();
       const response = await fetch(`${baseUrl}/sparks/magic/usage`, {
         method: "GET",
         headers: {
           Authorization: `Bearer ${idToken}`,
         },
+        signal: controller.signal,
       });
-      const json = (await response.json()) as {
+      const json = (await response.json().catch(() => null)) as {
         success?: boolean;
         data?: { monthKey?: string; usedCount?: number; limit?: number };
-      };
-      if (response.ok && json.success && json.data) {
+      } | null;
+      if (response.ok && json?.success && json.data) {
         return {
           monthKey: json.data.monthKey || monthKey,
           usedCount:
@@ -1428,10 +1505,37 @@ export async function getSparkMagicUsage(): Promise<SparkMagicUsage> {
               : FREE_SPARK_MAGIC_LIMIT,
         };
       }
+      throw new Error("Couldn't load Spark Magic usage.");
+    } catch (error) {
+      if (__DEV__) {
+        console.error("[sparkService] getSparkMagicUsage error:", error);
+      }
+      throw new Error(mapError(error, "Couldn't load Spark Magic usage."));
+    } finally {
+      clearTimeout(timeoutId);
     }
+  }
 
+  try {
     const snap = await getDoc(doc(firebaseDb, "profiles", user.uid));
     const data = snap.exists() ? (snap.data() as Record<string, unknown>) : {};
+    const profileSub = parsePlusSubscription(data.plusSubscription);
+    let hasPlus =
+      data.isPlus === true &&
+      (profileSub ? isSubscriptionActive(profileSub) : true);
+    if (!hasPlus && typeof data.coupleId === "string" && data.coupleId.trim()) {
+      const coupleSnap = await getDoc(
+        doc(firebaseDb, "couples", data.coupleId.trim()),
+      );
+      const coupleData = coupleSnap.exists()
+        ? (coupleSnap.data() as Record<string, unknown>)
+        : {};
+      const coupleSub = parsePlusSubscription(coupleData.plusSubscription);
+      hasPlus =
+        coupleData.status === "active" &&
+        coupleData.isPlus === true &&
+        (coupleSub ? isSubscriptionActive(coupleSub) : true);
+    }
     const usage =
       data.sparkMagicUsage && typeof data.sparkMagicUsage === "object"
         ? (data.sparkMagicUsage as Record<string, unknown>)
@@ -1440,45 +1544,82 @@ export async function getSparkMagicUsage(): Promise<SparkMagicUsage> {
       usage && usage.monthKey === monthKey && typeof usage.usedCount === "number"
         ? Math.max(0, Math.floor(usage.usedCount))
         : 0;
-    return { monthKey, usedCount, limit: FREE_SPARK_MAGIC_LIMIT };
+    return {
+      monthKey,
+      usedCount,
+      limit: hasPlus ? PLUS_SPARK_MAGIC_LIMIT : FREE_SPARK_MAGIC_LIMIT,
+    };
   } catch (error) {
     if (__DEV__) {
       console.error("[sparkService] getSparkMagicUsage error:", error);
     }
-    return { monthKey, usedCount: 0, limit: FREE_SPARK_MAGIC_LIMIT };
+    throw new Error(mapError(error, "Couldn't load Spark Magic usage."));
   }
 }
 
 export async function incrementSparkMagicUsage(): Promise<SparkMagicUsage> {
-  const monthKey = toSparkMonthKey();
+  const monthKey = toUtcSparkMonthKey();
   const user = firebaseAuth.currentUser;
   if (!user) throw { status: 401 };
 
   const profileRef = doc(firebaseDb, "profiles", user.uid);
-  const nextCount = await runTransaction(firebaseDb, async (tx) => {
-    const snap = await tx.get(profileRef);
-    const data = snap.exists() ? (snap.data() as Record<string, unknown>) : {};
-    const usage =
-      data.sparkMagicUsage && typeof data.sparkMagicUsage === "object"
-        ? (data.sparkMagicUsage as Record<string, unknown>)
-        : null;
-    const prevCount =
-      usage && usage.monthKey === monthKey && typeof usage.usedCount === "number"
-        ? Math.max(0, Math.floor(usage.usedCount))
-        : 0;
-    const updated = prevCount + 1;
-    tx.set(
-      profileRef,
-      {
-        sparkMagicUsage: { monthKey, usedCount: updated },
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    );
-    return updated;
-  });
+  const { nextCount, hasOwnPlus, coupleId } = await runTransaction(
+    firebaseDb,
+    async (tx) => {
+      const snap = await tx.get(profileRef);
+      const data = snap.exists() ? (snap.data() as Record<string, unknown>) : {};
+      const usage =
+        data.sparkMagicUsage && typeof data.sparkMagicUsage === "object"
+          ? (data.sparkMagicUsage as Record<string, unknown>)
+          : null;
+      const prevCount =
+        usage &&
+        usage.monthKey === monthKey &&
+        typeof usage.usedCount === "number"
+          ? Math.max(0, Math.floor(usage.usedCount))
+          : 0;
+      const updated = prevCount + 1;
+      const profileSub = parsePlusSubscription(data.plusSubscription);
+      const ownPlus =
+        data.isPlus === true &&
+        (profileSub ? isSubscriptionActive(profileSub) : true);
+      tx.set(
+        profileRef,
+        {
+          sparkMagicUsage: { monthKey, usedCount: updated },
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
+      return {
+        nextCount: updated,
+        hasOwnPlus: ownPlus,
+        coupleId:
+          typeof data.coupleId === "string" && data.coupleId.trim()
+            ? data.coupleId.trim()
+            : null,
+      };
+    },
+  );
 
-  return { monthKey, usedCount: nextCount, limit: FREE_SPARK_MAGIC_LIMIT };
+  let hasPlus = hasOwnPlus;
+  if (!hasPlus && coupleId) {
+    const coupleSnap = await getDoc(doc(firebaseDb, "couples", coupleId));
+    const coupleData = coupleSnap.exists()
+      ? (coupleSnap.data() as Record<string, unknown>)
+      : {};
+    const coupleSub = parsePlusSubscription(coupleData.plusSubscription);
+    hasPlus =
+      coupleData.status === "active" &&
+      coupleData.isPlus === true &&
+      (coupleSub ? isSubscriptionActive(coupleSub) : true);
+  }
+
+  return {
+    monthKey,
+    usedCount: nextCount,
+    limit: hasPlus ? PLUS_SPARK_MAGIC_LIMIT : FREE_SPARK_MAGIC_LIMIT,
+  };
 }
 
 export async function generateSparkMagic(
@@ -1502,6 +1643,8 @@ export async function generateSparkMagic(
     return buildLocalSparkMagicFallback(input);
   }
 
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 20_000);
   try {
     const idToken = await user.getIdToken();
     const response = await fetch(`${baseUrl}/sparks/magic`, {
@@ -1511,26 +1654,45 @@ export async function generateSparkMagic(
         "Content-Type": "application/json",
       },
       body: JSON.stringify(input),
+      signal: controller.signal,
     });
 
-    const json = (await response.json()) as {
+    const json = (await response.json().catch(() => null)) as {
       success?: boolean;
       code?: string;
       message?: string;
       data?: SparkMagicResult & { usage?: SparkMagicUsage };
-    };
+    } | null;
 
-    if (response.status === 422 || json.code === "OFF_TOPIC") {
+    if (response.status === 401) {
+      throw {
+        status: 401,
+        code: "UNAUTHORIZED",
+        message:
+          json?.message || "Your session has expired. Please log in again.",
+      };
+    }
+
+    if (response.status === 403) {
+      throw {
+        status: 403,
+        code: "EMAIL_UNVERIFIED",
+        message:
+          json?.message || "Please verify your email before using Spark Magic.",
+      };
+    }
+
+    if (response.status === 422 || json?.code === "OFF_TOPIC") {
       throw {
         status: 422,
         code: "OFF_TOPIC",
         message:
-          json.message ||
+          json?.message ||
           "Spark Magic is just for cozy dates, me-time ideas, and warm conversation sparks.",
       };
     }
 
-    if (json.code === "QUOTA_EXCEEDED") {
+    if (json?.code === "QUOTA_EXCEEDED") {
       throw {
         status: 429,
         code: "QUOTA_EXCEEDED",
@@ -1542,20 +1704,30 @@ export async function generateSparkMagic(
 
     if (
       response.status === 429 ||
-      json.code === "RATE_LIMITED" ||
-      json.code === "IN_FLIGHT"
+      json?.code === "RATE_LIMITED" ||
+      json?.code === "IN_FLIGHT"
     ) {
       throw {
         status: 429,
         code: "RATE_LIMITED",
         message:
-          json.message ||
+          json?.message ||
           "Too many requests. Please wait a minute before trying again.",
       };
     }
 
-    if (!response.ok || !json.success || !json.data) {
-      throw new Error(json.message || "Couldn't spark ideas just now.");
+    if (response.status === 503 || json?.code === "SERVICE_BUSY") {
+      throw {
+        status: 503,
+        code: "SERVICE_BUSY",
+        message:
+          json?.message ||
+          "Spark Magic is temporarily at capacity. Please try again later.",
+      };
+    }
+
+    if (!response.ok || !json?.success || !json.data) {
+      throw new Error(json?.message || "Couldn't spark ideas just now.");
     }
 
     if (__DEV__) {
@@ -1573,14 +1745,19 @@ export async function generateSparkMagic(
       "code" in error &&
       ((error as { code?: string }).code === "OFF_TOPIC" ||
         (error as { code?: string }).code === "QUOTA_EXCEEDED" ||
-        (error as { code?: string }).code === "RATE_LIMITED")
+        (error as { code?: string }).code === "RATE_LIMITED" ||
+        (error as { code?: string }).code === "UNAUTHORIZED" ||
+        (error as { code?: string }).code === "EMAIL_UNVERIFIED" ||
+        (error as { code?: string }).code === "SERVICE_BUSY")
     ) {
       throw error;
     }
     if (__DEV__) {
       console.error("[sparkService] generateSparkMagic error:", error);
     }
-    throw mapError(error, "Couldn't spark ideas just now.");
+    throw new Error(mapError(error, "Couldn't spark ideas just now."));
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -1696,7 +1873,7 @@ export async function getMonthlyWrappedSummary(
       const hasAnswer =
         mode === "personal"
           ? Boolean(mapped.answerText?.trim())
-          : Object.keys(mapped.answers).length > 0;
+          : mapped.isRevealed && Object.keys(mapped.answers).length > 0;
       if (hasAnswer) monthDaily.push(mapped);
     });
 
@@ -1826,6 +2003,6 @@ export async function getMonthlyWrappedSummary(
     if (__DEV__) {
       console.error("[sparkService] getMonthlyWrappedSummary error:", error);
     }
-    throw mapError(error, "Couldn't load your Monthly Wrapped.");
+    throw new Error(mapError(error, "Couldn't load your Monthly Wrapped."));
   }
 }

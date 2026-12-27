@@ -7,7 +7,7 @@ const appEnv = (
 ).toLowerCase();
 const isProd = appEnv === "prod" || appEnv === "production";
 
-module.exports = {
+export default {
   ...appJson,
   expo: {
     ...appJson.expo,

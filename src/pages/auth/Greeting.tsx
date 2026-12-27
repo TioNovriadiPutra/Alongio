@@ -5,9 +5,10 @@ import { useEffect } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Image } from "expo-image";
 import { Button, MascotAnimation } from "@src/components/shared";
-import { useNavigation } from "@react-navigation/native";
+import { useIsFocused, useNavigation } from "@react-navigation/native";
 import { AuthNavigationProp } from "@src/utils/navigation";
 import Animated, {
+  cancelAnimation,
   Easing,
   interpolate,
   useAnimatedStyle,
@@ -28,6 +29,7 @@ const PLAYFUL_SPRING = {
 
 const Greeting = () => {
   const nav = useNavigation<AuthNavigationProp>();
+  const isFocused = useIsFocused();
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
 
@@ -81,6 +83,14 @@ const Greeting = () => {
     mascotAnim.value = withDelay(60, withSpring(1, PLAYFUL_SPRING));
     copyAnim.value = withDelay(150, withSpring(1, motion.spring.mascot));
     footerAnim.value = withDelay(240, withSpring(1, motion.spring.mascot));
+  }, [copyAnim, footerAnim, logoAnim, mascotAnim, mascotFloat, reducedMotion]);
+
+  useEffect(() => {
+    if (!isFocused || reducedMotion) {
+      cancelAnimation(mascotFloat);
+      mascotFloat.value = 0;
+      return;
+    }
 
     mascotFloat.value = withDelay(
       600,
@@ -93,7 +103,11 @@ const Greeting = () => {
         false,
       ),
     );
-  }, [reducedMotion]);
+
+    return () => {
+      cancelAnimation(mascotFloat);
+    };
+  }, [isFocused, mascotFloat, reducedMotion]);
 
   return (
     <View
@@ -118,6 +132,7 @@ const Greeting = () => {
           fallbackImage={require("@src/assets/images/greetingIllustration.webp")}
           aspectRatio={350 / 336}
           borderRadius={24}
+          isActive={isFocused}
           tapToReplay
           style={StyleSheet.absoluteFill}
         />

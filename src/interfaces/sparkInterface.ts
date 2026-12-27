@@ -359,6 +359,12 @@ export const toSparkMonthKey = (date = new Date()): string => {
   return `${year}-${month}`;
 };
 
+export const toUtcSparkMonthKey = (date = new Date()): string => {
+  const year = date.getUTCFullYear();
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+  return `${year}-${month}`;
+};
+
 export const FREE_SPARK_MAGIC_LIMIT = 3;
 
 export type SparkMagicKind = "ideas" | "question";

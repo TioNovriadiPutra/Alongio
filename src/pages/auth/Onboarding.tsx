@@ -1,10 +1,10 @@
-import { useNavigation } from "@react-navigation/native";
+import { useIsFocused, useNavigation } from "@react-navigation/native";
 import { OnboardingSlide } from "@src/components/custom";
 import { OnboardingSlideType } from "@src/interfaces/componentInterface";
 import { colors } from "@src/styles/colors";
 import { AuthNavigationProp } from "@src/utils/navigation";
 import { useEffect, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { BackHandler, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   useReducedMotion,
@@ -49,23 +49,24 @@ const Onboarding = () => {
   const [activeSlide, setActiveSlide] = useState(0);
 
   const nav = useNavigation<AuthNavigationProp>();
+  const isFocused = useIsFocused();
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
   const progress = useSharedValue(0);
 
   const onBack = () => {
-    if (activeSlide === 0) {
+    if (activeSlide <= 0) {
       nav.goBack();
     } else {
-      setActiveSlide((prev) => prev - 1);
+      setActiveSlide((prev) => Math.max(0, prev - 1));
     }
   };
 
   const onNext = () => {
-    if (activeSlide === PAGE_DATA.length - 1) {
-      nav.navigate("Register");
+    if (activeSlide >= PAGE_DATA.length - 1) {
+      nav.replace("Register");
     } else {
-      setActiveSlide((prev) => prev + 1);
+      setActiveSlide((prev) => Math.min(PAGE_DATA.length - 1, prev + 1));
     }
   };
 
@@ -74,6 +75,17 @@ const Onboarding = () => {
       ? activeSlide
       : withSpring(activeSlide, SLIDE_SPRING);
   }, [activeSlide, reducedMotion]);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (activeSlide > 0) {
+        setActiveSlide((prev) => Math.max(0, prev - 1));
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [activeSlide]);
 
   return (
     <View
@@ -94,7 +106,7 @@ const Onboarding = () => {
             index={index}
             progress={progress}
             contentLength={PAGE_DATA.length}
-            isActive={index === activeSlide}
+            isActive={isFocused && index === activeSlide}
             onBack={onBack}
             onNext={onNext}
           />

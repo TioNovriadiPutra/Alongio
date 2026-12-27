@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { useNavigation } from "@react-navigation/native";
 import {
   ForgotPasswordInput,
@@ -21,6 +22,7 @@ import {
   verifyResetOtp,
 } from "@src/services/authService";
 import { useLoading, useToast } from "@src/stores/pageStore";
+import { firebaseAuth } from "@src/utils/firebase";
 import { AuthNavigationProp } from "@src/utils/navigation";
 import { useMutation } from "@tanstack/react-query";
 import { useAuthStore } from "@src/stores/authStore";
@@ -31,6 +33,14 @@ function useAuthController() {
   const setReady = useAuthStore((state) => state.setReady);
 
   const nav = useNavigation<AuthNavigationProp>();
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const loginMutation = useMutation({
     mutationKey: ["login"],
@@ -40,8 +50,12 @@ function useAuthController() {
     },
     onMutate: showLoading,
     onSettled: hideLoading,
-    onError: (error) => showToast("failed", error.message),
+    onError: (error) => {
+      if (!isMountedRef.current) return;
+      showToast("failed", error.message);
+    },
     onSuccess: (response) => {
+      if (!isMountedRef.current) return;
       if (response.data!.nextStep) {
         showToast("info", response.message);
 
@@ -55,7 +69,7 @@ function useAuthController() {
           nav.navigate("SpaceSetup");
         }
       } else {
-        setReady(true);
+        void setReady(true, firebaseAuth.currentUser?.uid ?? null);
         showToast("success", response.message);
       }
     },
@@ -69,8 +83,12 @@ function useAuthController() {
     },
     onMutate: showLoading,
     onSettled: hideLoading,
-    onError: (error) => showToast("failed", error.message),
+    onError: (error) => {
+      if (!isMountedRef.current) return;
+      showToast("failed", error.message);
+    },
     onSuccess: (response) => {
+      if (!isMountedRef.current) return;
       showToast(
         response.data!.otpSent ? "success" : "info",
         response.message,
@@ -86,8 +104,12 @@ function useAuthController() {
     mutationFn: () => resendOtp(),
     onMutate: showLoading,
     onSettled: hideLoading,
-    onError: (error) => showToast("failed", error.message),
+    onError: (error) => {
+      if (!isMountedRef.current) return;
+      showToast("failed", error.message);
+    },
     onSuccess: (response) => {
+      if (!isMountedRef.current) return;
       showToast("success", response.message);
     },
   });
@@ -97,8 +119,12 @@ function useAuthController() {
     mutationFn: (body: VerifyOtpInput) => verifyOtp(body),
     onMutate: showLoading,
     onSettled: hideLoading,
-    onError: (error) => showToast("failed", error.message),
+    onError: (error) => {
+      if (!isMountedRef.current) return;
+      showToast("failed", error.message);
+    },
     onSuccess: () => {
+      if (!isMountedRef.current) return;
       nav.replace("EmailVerified");
     },
   });
@@ -109,10 +135,14 @@ function useAuthController() {
     onMutate: showLoading,
     onSettled: hideLoading,
     onSuccess: (response) => {
+      if (!isMountedRef.current) return;
       showToast("success", response.message);
       nav.replace("SpaceSetup");
     },
-    onError: (error) => showToast("failed", error.message),
+    onError: (error) => {
+      if (!isMountedRef.current) return;
+      showToast("failed", error.message);
+    },
   });
 
   const setupSpaceMutation = useMutation({
@@ -121,10 +151,14 @@ function useAuthController() {
     onMutate: showLoading,
     onSettled: hideLoading,
     onSuccess: (response) => {
-      setReady(true);
+      if (!isMountedRef.current) return;
+      void setReady(true, firebaseAuth.currentUser?.uid ?? null);
       showToast("success", response.message);
     },
-    onError: (error) => showToast("failed", error.message),
+    onError: (error) => {
+      if (!isMountedRef.current) return;
+      showToast("failed", error.message);
+    },
   });
 
   const sendResetOtpMutation = useMutation({
@@ -132,8 +166,12 @@ function useAuthController() {
     mutationFn: (body: ForgotPasswordInput) => sendResetOtp(body),
     onMutate: showLoading,
     onSettled: hideLoading,
-    onError: (error) => showToast("failed", error.message),
+    onError: (error) => {
+      if (!isMountedRef.current) return;
+      showToast("failed", error.message);
+    },
     onSuccess: (response) => {
+      if (!isMountedRef.current) return;
       showToast("success", response.message);
       nav.navigate("CheckInbox", {
         email: response.data!.email,
@@ -146,8 +184,12 @@ function useAuthController() {
     mutationFn: (body: ForgotPasswordInput) => sendResetOtp(body),
     onMutate: showLoading,
     onSettled: hideLoading,
-    onError: (error) => showToast("failed", error.message),
+    onError: (error) => {
+      if (!isMountedRef.current) return;
+      showToast("failed", error.message);
+    },
     onSuccess: (response) => {
+      if (!isMountedRef.current) return;
       showToast("success", response.message);
     },
   });
@@ -157,8 +199,12 @@ function useAuthController() {
     mutationFn: (body: VerifyResetOtpInput) => verifyResetOtp(body),
     onMutate: showLoading,
     onSettled: hideLoading,
-    onError: (error) => showToast("failed", error.message),
+    onError: (error) => {
+      if (!isMountedRef.current) return;
+      showToast("failed", error.message);
+    },
     onSuccess: (response) => {
+      if (!isMountedRef.current) return;
       showToast("success", response.message);
       nav.replace("ChangePassword", {
         token: response.data!.token,
@@ -171,29 +217,70 @@ function useAuthController() {
     mutationFn: (body: ResetPasswordInput) => resetPassword(body),
     onMutate: showLoading,
     onSettled: hideLoading,
-    onError: (error) => showToast("failed", error.message),
+    onError: (error) => {
+      if (!isMountedRef.current) return;
+      showToast("failed", error.message);
+    },
     onSuccess: (response) => {
+      if (!isMountedRef.current) return;
       showToast("success", response.message);
       nav.replace("Login");
     },
   });
 
+  const isAuthBusy = () =>
+    loginMutation.isPending ||
+    registerMutation.isPending ||
+    resendOtpMutation.isPending ||
+    verifyOtpMutation.isPending ||
+    setupProfileMutation.isPending ||
+    setupSpaceMutation.isPending ||
+    sendResetOtpMutation.isPending ||
+    resendResetOtpMutation.isPending ||
+    verifyResetOtpMutation.isPending ||
+    resetPasswordMutation.isPending;
+
   return {
-    loginService: (body: LoginInput) => loginMutation.mutate(body),
-    registerService: (body: RegisterInput) => registerMutation.mutate(body),
-    resendOtpService: () => resendOtpMutation.mutate(),
-    verifyOtpService: (body: VerifyOtpInput) => verifyOtpMutation.mutate(body),
-    setupProfileService: (body: SetupProfileInput) =>
-      setupProfileMutation.mutate(body),
-    setupSpaceService: (body: UserMode) => setupSpaceMutation.mutate(body),
-    sendResetOtpService: (body: ForgotPasswordInput) =>
-      sendResetOtpMutation.mutate(body),
-    resendResetOtpService: (body: ForgotPasswordInput) =>
-      resendResetOtpMutation.mutate(body),
-    verifyResetOtpService: (body: VerifyResetOtpInput) =>
-      verifyResetOtpMutation.mutate(body),
-    resetPasswordService: (body: ResetPasswordInput) =>
-      resetPasswordMutation.mutate(body),
+    loginService: (body: LoginInput) => {
+      if (isAuthBusy()) return;
+      loginMutation.mutate(body);
+    },
+    registerService: (body: RegisterInput) => {
+      if (isAuthBusy()) return;
+      registerMutation.mutate(body);
+    },
+    resendOtpService: () => {
+      if (isAuthBusy()) return;
+      resendOtpMutation.mutate();
+    },
+    verifyOtpService: (body: VerifyOtpInput) => {
+      if (isAuthBusy()) return;
+      verifyOtpMutation.mutate(body);
+    },
+    setupProfileService: (body: SetupProfileInput) => {
+      if (isAuthBusy()) return;
+      setupProfileMutation.mutate(body);
+    },
+    setupSpaceService: (body: UserMode) => {
+      if (isAuthBusy()) return;
+      setupSpaceMutation.mutate(body);
+    },
+    sendResetOtpService: (body: ForgotPasswordInput) => {
+      if (isAuthBusy()) return;
+      sendResetOtpMutation.mutate(body);
+    },
+    resendResetOtpService: (body: ForgotPasswordInput) => {
+      if (isAuthBusy()) return;
+      resendResetOtpMutation.mutate(body);
+    },
+    verifyResetOtpService: (body: VerifyResetOtpInput) => {
+      if (isAuthBusy()) return;
+      verifyResetOtpMutation.mutate(body);
+    },
+    resetPasswordService: (body: ResetPasswordInput) => {
+      if (isAuthBusy()) return;
+      resetPasswordMutation.mutate(body);
+    },
   };
 }
 

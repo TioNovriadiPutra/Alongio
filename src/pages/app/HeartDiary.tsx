@@ -326,7 +326,42 @@ const HeartDiary = () => {
           ) : showError ? (
             <DiaryStateCard variant="error" onAction={handleRefresh} />
           ) : recentEntries.length === 0 ? (
-            <DiaryStateCard variant="empty" onAction={handleNewEntry} />
+            <>
+              {!isShared && (
+                <PressableScale
+                  scaleTo={0.98}
+                  haptic
+                  style={styles.moodPrompt}
+                  onPress={handleOpenMoodPicker}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    todayMood
+                      ? `Today’s mood, ${todayMood}. Saved just for you`
+                      : "How are you feeling? Record today’s mood"
+                  }
+                >
+                  <View style={styles.moodArt} pointerEvents="none">
+                    <DiaryMoodGlyph mood={todayMood ?? "Soft"} size={40} />
+                  </View>
+
+                  <View style={styles.promptCopy}>
+                    <Text style={styles.promptTitle} numberOfLines={1}>
+                      {todayMood
+                        ? `Today’s mood · ${todayMood}`
+                        : "How are you feeling?"}
+                    </Text>
+                    <Text style={styles.promptSubtitle} numberOfLines={1}>
+                      {todayMood ? "Saved just for you" : "Record today’s mood"}
+                    </Text>
+                  </View>
+
+                  <View style={styles.promptIconWell}>
+                    <Heart size={20} color={colors["ink"]} />
+                  </View>
+                </PressableScale>
+              )}
+              <DiaryStateCard variant="empty" onAction={handleNewEntry} />
+            </>
           ) : (
             <>
               {isShared ? (

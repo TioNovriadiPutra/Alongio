@@ -17,6 +17,7 @@ export type PlannerRoutine = {
   visibility: VisibilityOptionValue;
   completion: RoutineCompletionMode | null;
   isPaused: boolean;
+  pausedAt?: number | null;
   completedDates: string[];
   createdAt: number;
   updatedAt: number;
@@ -81,6 +82,17 @@ export const VALID_REPEAT_MODES: readonly RepeatMode[] = [
   "selected",
 ];
 
+export const reconcileRoutineOccurrenceCompletion = (
+  completedBy: readonly string[],
+  visibility: VisibilityOptionValue,
+  completion: RoutineCompletionMode | null,
+): boolean => {
+  if (visibility === "Shared" && completion === "Both partners") {
+    return completedBy.length >= 2;
+  }
+  return completedBy.length >= 1;
+};
+
 // RepeatPickerSheet uses 0=Mon..6=Sun while Date#getDay uses 0=Sun..6=Sat.
 export const getRoutineWeekdayIndex = (date: Date): number =>
   (date.getDay() + 6) % 7;
@@ -125,10 +137,21 @@ export const getScheduledDatesInMonth = (
 };
 
 export const getEligibleScheduledDatesInMonth = (
-  routine: Pick<PlannerRoutine, "repeats" | "isPaused" | "createdAt">,
+  routine: Pick<PlannerRoutine, "repeats" | "isPaused" | "pausedAt" | "createdAt">,
   referenceDate: Date = new Date(),
+  now: Date = new Date(),
 ): string[] => {
-  if (routine.isPaused) return [];
+  const targetMonthKey = format(referenceDate, "yyyy-MM");
+  const currentMonthKey = format(now, "yyyy-MM");
+  const pausedKey =
+    routine.isPaused && typeof routine.pausedAt === "number" && routine.pausedAt > 0
+      ? toDateKey(new Date(routine.pausedAt))
+      : null;
+
+  // Legacy paused routines without pausedAt only skip current/future months so past months can't inflate to 100%.
+  if (routine.isPaused && !pausedKey && targetMonthKey >= currentMonthKey) {
+    return [];
+  }
 
   const lastDayOfMonth = toDateKey(
     new Date(
@@ -147,9 +170,11 @@ export const getEligibleScheduledDatesInMonth = (
     routine.repeats,
     referenceDate,
   );
-  return createdKey
-    ? scheduledDates.filter((dateKey) => dateKey >= createdKey)
-    : scheduledDates;
+  return scheduledDates.filter((dateKey) => {
+    if (createdKey && dateKey < createdKey) return false;
+    if (pausedKey && dateKey >= pausedKey) return false;
+    return true;
+  });
 };
 
 export const getRoutineMonthProgress = (

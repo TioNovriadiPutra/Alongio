@@ -34,9 +34,9 @@ import {
 } from "@src/components/shared";
 import { LiveDrawCardFace } from "@src/components/custom";
 import { getLiveDrawCardTheme } from "@src/components/custom/LiveDrawCardFace";
+import { useAlongioPlus } from "@src/controllers/plusController";
 import useSparkController from "@src/controllers/sparkController";
 import { getSparkDeckById } from "@src/interfaces/sparkInterface";
-import { useToast } from "@src/stores/pageStore";
 import { colors } from "@src/styles/colors";
 import { motion } from "@src/styles/motion";
 import {
@@ -55,14 +55,13 @@ const LiveDrawMode = () => {
   const [shuffleSeed, setShuffleSeed] = useState(0);
   const [savedPromptIds, setSavedPromptIds] = useState<string[]>([]);
 
-  const showToast = useToast((state) => state.showToast);
-
   const nav = useNavigation<AppNavigationProp>();
   const route = useRoute<LiveDrawModeRouteProp>();
   const insets = useSafeAreaInsets();
   const isFocused = useIsFocused();
   const { width: screenWidth } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
+  const { isPlus } = useAlongioPlus();
 
   const { createSparkItemService, isCreatingSparkItem } = useSparkController();
 
@@ -273,10 +272,9 @@ const LiveDrawMode = () => {
     nav.navigate("SparkMagic", { mode, initialKind: "question" });
   }, [mode, nav]);
 
-  // shortcut: Alongio Plus paywall opens in subscription phase
   const handleOpenPlus = useCallback(() => {
-    showToast("info", "Pillow Talk is included in Alongio Plus.");
-  }, [showToast]);
+    nav.navigate("AlongioPlusPaywall");
+  }, [nav]);
 
   // Reset drag position synchronously on commit so promoted card never flashes.
   useLayoutEffect(() => {
@@ -416,44 +414,46 @@ const LiveDrawMode = () => {
             </PressableScale>
           </View>
 
-          <PressableScale
-            scaleTo={0.98}
-            haptic
-            style={styles.plusUpsellCard}
-            onPress={handleOpenPlus}
-            accessibilityRole="button"
-            accessibilityLabel="Ready for Pillow Talk? Deeper late-night call prompts in Plus"
-          >
-            <View style={styles.upsellIconWell}>
-              <View pointerEvents="none">
-                <Svg width={18} height={18} viewBox="0 0 20 20">
-                  <Path
-                    d="M12.5 3.2 C8.5 3.6 5.5 7 5.5 11.1 C5.5 15.1 8.8 18 12.8 18 C14.6 18 16.2 17.3 17.4 16.2 C16.3 16.5 15.2 16.5 14 16.1 C10.9 15.1 9.3 11.7 10.3 8.5 C10.8 6.8 11.9 5.5 13.3 4.7 C13 4.1 12.8 3.6 12.5 3.2 Z"
-                    fill={colors["ink"]}
-                  />
-                </Svg>
+          {!isPlus && (
+            <PressableScale
+              scaleTo={0.98}
+              haptic
+              style={styles.plusUpsellCard}
+              onPress={handleOpenPlus}
+              accessibilityRole="button"
+              accessibilityLabel="Ready for Pillow Talk? Deeper late-night call prompts in Plus"
+            >
+              <View style={styles.upsellIconWell}>
+                <View pointerEvents="none">
+                  <Svg width={18} height={18} viewBox="0 0 20 20">
+                    <Path
+                      d="M12.5 3.2 C8.5 3.6 5.5 7 5.5 11.1 C5.5 15.1 8.8 18 12.8 18 C14.6 18 16.2 17.3 17.4 16.2 C16.3 16.5 15.2 16.5 14 16.1 C10.9 15.1 9.3 11.7 10.3 8.5 C10.8 6.8 11.9 5.5 13.3 4.7 C13 4.1 12.8 3.6 12.5 3.2 Z"
+                      fill={colors["ink"]}
+                    />
+                  </Svg>
+                </View>
               </View>
-            </View>
 
-            <View style={styles.upsellCopy}>
-              <Text style={styles.upsellTitle}>Ready for Pillow Talk?</Text>
-              <Text style={styles.upsellSubtitle}>
-                Deeper late-night call prompts in Plus
-              </Text>
-            </View>
-
-            <View style={styles.upsellPlusPill}>
-              <View pointerEvents="none">
-                <Svg width={12} height={12} viewBox="0 0 18 18">
-                  <Path
-                    d="M9 1 Q9.6 7.8 17 9 Q9.6 10.2 9 17 Q8.4 10.2 1 9 Q8.4 7.8 9 1 Z"
-                    fill={colors["yellow"]}
-                  />
-                </Svg>
+              <View style={styles.upsellCopy}>
+                <Text style={styles.upsellTitle}>Ready for Pillow Talk?</Text>
+                <Text style={styles.upsellSubtitle}>
+                  Deeper late-night call prompts in Plus
+                </Text>
               </View>
-              <Text style={styles.upsellPlusText}>Plus</Text>
-            </View>
-          </PressableScale>
+
+              <View style={styles.upsellPlusPill}>
+                <View pointerEvents="none">
+                  <Svg width={12} height={12} viewBox="0 0 18 18">
+                    <Path
+                      d="M9 1 Q9.6 7.8 17 9 Q9.6 10.2 9 17 Q8.4 10.2 1 9 Q8.4 7.8 9 1 Z"
+                      fill={colors["yellow"]}
+                    />
+                  </Svg>
+                </View>
+                <Text style={styles.upsellPlusText}>Plus</Text>
+              </View>
+            </PressableScale>
+          )}
         </ScrollView>
       ) : (
         <View

@@ -8,6 +8,7 @@ import { ExportSquare, Heart } from "iconsax-react-nativejs";
 import { PressableScale } from "@src/components/shared";
 import { SparksSkeleton, SparksStateCard } from "@src/components/custom";
 import { useCoupleSpace } from "@src/controllers/coupleController";
+import { useAlongioPlus } from "@src/controllers/plusController";
 import { useMonthlyWrapped } from "@src/controllers/sparkController";
 import { getFirstName } from "@src/interfaces/coupleInterface";
 import { useAuthStore } from "@src/stores/authStore";
@@ -31,7 +32,8 @@ const MonthlyWrapped = () => {
   const mode = route.params?.mode ?? "shared";
   const isShared = mode === "shared";
 
-  const { partnerFirstName } = useCoupleSpace();
+  const { partnerFirstName, isConnected } = useCoupleSpace();
+  const { isPlus } = useAlongioPlus();
   const { summary, isLoading, isError, refetch } = useMonthlyWrapped(mode);
 
   const myName = getFirstName(profile?.username, "You");
@@ -53,25 +55,33 @@ const MonthlyWrapped = () => {
       `${summary.monthLabel} · Alongio Spark Wrapped`,
       `${summary.answeredCount} Daily Sparks (${who})`,
       `${summary.completedSparksCount} completed · ${summary.longestStreak}d streak · Top vibe: ${summary.topVibe}`,
-      summary.recapHeadline,
+      ...(isPlus ? [summary.recapHeadline] : []),
     ].join("\n");
     try {
       await Share.share({ message });
     } catch {
       // User dismissed share sheet.
     }
-  }, [isShared, myName, partnerFirstName, summary]);
+  }, [isPlus, isShared, myName, partnerFirstName, summary]);
 
   const handleKeepRecapInDiary = useCallback(() => {
     if (!summary) return;
+    if (!isPlus) {
+      nav.navigate("AlongioPlusPaywall");
+      return;
+    }
     nav.navigate("AddDiaryEntry", {
       prefill: {
         title: `${summary.monthLabel} Spark Wrapped`,
         story: `${summary.recapHeadline}\n\n${summary.recapBody}`,
-        visibility: isShared ? "Shared" : "Personal",
+        visibility: isShared && isConnected ? "Shared" : "Personal",
       },
     });
-  }, [isShared, nav, summary]);
+  }, [isConnected, isPlus, isShared, nav, summary]);
+
+  const handleOpenPlus = useCallback(() => {
+    nav.navigate("AlongioPlusPaywall");
+  }, [nav]);
 
   const bgColor = slideIndex === 0 ? colors["green"] : colors["pink"];
 
@@ -334,11 +344,19 @@ const MonthlyWrapped = () => {
               </Text>
             </View>
 
-            <Text style={styles.recapHeadline}>{summary.recapHeadline}</Text>
-            <Text style={styles.recapBody}>{summary.recapBody}</Text>
+            <Text style={styles.recapHeadline}>
+              {isPlus
+                ? summary.recapHeadline
+                : "Unlock your monthly story recap"}
+            </Text>
+            <Text style={styles.recapBody}>
+              {isPlus
+                ? summary.recapBody
+                : "Get warm AI-crafted monthly narratives, your most loved spark highlight, and one-tap Heart Diary recaps with Alongio Plus."}
+            </Text>
           </PressableScale>
 
-          {summary.mostLovedQuestion && (
+          {isPlus && summary.mostLovedQuestion && (
             <View style={styles.lovedCard}>
               <View style={styles.lovedHeader}>
                 <Heart size={13} color={colors["ink"]} variant="Bold" />
@@ -362,17 +380,38 @@ const MonthlyWrapped = () => {
           )}
 
           <View style={styles.bottomStack}>
-            <PressableScale
-              scaleTo={0.97}
-              haptic
-              style={styles.inkBtn}
-              onPress={handleKeepRecapInDiary}
-              accessibilityRole="button"
-              accessibilityLabel="Keep recap in Heart Diary"
-            >
-              <Heart size={17} color={colors["pink"]} variant="Bold" />
-              <Text style={styles.inkBtnText}>Keep recap in Heart Diary</Text>
-            </PressableScale>
+            {isPlus ? (
+              <PressableScale
+                scaleTo={0.97}
+                haptic
+                style={styles.inkBtn}
+                onPress={handleKeepRecapInDiary}
+                accessibilityRole="button"
+                accessibilityLabel="Keep recap in Heart Diary"
+              >
+                <Heart size={17} color={colors["pink"]} variant="Bold" />
+                <Text style={styles.inkBtnText}>Keep recap in Heart Diary</Text>
+              </PressableScale>
+            ) : (
+              <PressableScale
+                scaleTo={0.97}
+                haptic
+                style={styles.inkBtn}
+                onPress={handleOpenPlus}
+                accessibilityRole="button"
+                accessibilityLabel="Unlock full Wrapped in Alongio Plus"
+              >
+                <View pointerEvents="none">
+                  <Svg width={15} height={15} viewBox="0 0 18 18">
+                    <Path
+                      d="M9 1 Q9.6 7.8 17 9 Q9.6 10.2 9 17 Q8.4 10.2 1 9 Q8.4 7.8 9 1 Z"
+                      fill={colors["yellow"]}
+                    />
+                  </Svg>
+                </View>
+                <Text style={styles.inkBtnText}>Unlock Alongio Plus</Text>
+              </PressableScale>
+            )}
 
             <PressableScale
               scaleTo={0.97}

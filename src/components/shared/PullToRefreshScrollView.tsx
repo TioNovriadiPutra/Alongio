@@ -73,8 +73,10 @@ const PullToRefreshScrollView = ({
   const enabledSV = useSharedValue(enabled);
   const reducedMotionSV = useSharedValue(Boolean(reducedMotion));
 
-  enabledSV.value = enabled;
-  reducedMotionSV.value = Boolean(reducedMotion);
+  useEffect(() => {
+    enabledSV.value = enabled;
+    reducedMotionSV.value = Boolean(reducedMotion);
+  }, [enabled, enabledSV, reducedMotion, reducedMotionSV]);
 
   const clearFallbackTimer = useCallback(() => {
     if (fallbackTimerRef.current) {

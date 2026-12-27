@@ -4,11 +4,16 @@ import { Image } from "expo-image";
 
 type Props = {
   onPress?: () => void;
+  disabled?: boolean;
 };
 
-const BackButton = ({ onPress }: Props) => {
+const BackButton = ({ onPress, disabled = false }: Props) => {
   return (
-    <TouchableOpacity style={styles.container} onPress={onPress}>
+    <TouchableOpacity
+      style={[styles.container, disabled && styles.disabled]}
+      onPress={onPress}
+      disabled={disabled}
+    >
       <Image
         source={require("@src/assets/images/arrowLeft.webp")}
         style={styles.arrow}
@@ -27,6 +32,9 @@ const styles = StyleSheet.create({
     backgroundColor: colors["lavender"],
     alignItems: "center",
     justifyContent: "center",
+  },
+  disabled: {
+    opacity: 0.5,
   },
   arrow: {
     width: 17,

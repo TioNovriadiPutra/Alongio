@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useState } from "react";
-import { Share, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { BackHandler, Share, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import * as Clipboard from "expo-clipboard";
@@ -15,6 +15,7 @@ import {
   useActiveCoupleInvite,
   useCoupleSpace,
 } from "@src/controllers/coupleController";
+import { useAlongioPlus } from "@src/controllers/plusController";
 import useSparkController, {
   usePendingCoupleSpark,
   useTodayDailySpark,
@@ -62,6 +63,7 @@ const DailySpark = () => {
   const isShared = mode === "shared";
 
   const { isConnected, partnerFirstName } = useCoupleSpace();
+  const { isPlus } = useAlongioPlus();
   const { activeInviteCode, invite } = useActiveCoupleInvite();
   const {
     todayKey,
@@ -164,6 +166,21 @@ const DailySpark = () => {
     !isPreConnection &&
     Boolean(myAnswerEntry) &&
     Boolean(partnerAnswerEntry);
+
+  useEffect(() => {
+    if (isCoupleUnlocked && isEditing) {
+      setIsEditing(false);
+    }
+  }, [isCoupleUnlocked, isEditing]);
+
+  useEffect(() => {
+    if (!isEditing || !myAnswerEntry) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setIsEditing(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [isEditing, myAnswerEntry]);
 
   const viewState = useMemo<
     "composer" | "sealedInvite" | "waiting" | "reveal"
@@ -301,15 +318,21 @@ const DailySpark = () => {
         story,
         visibility: isShared ? "Shared" : "Personal",
       },
+      sourceDailySpark: {
+        dateKey: todayKey,
+        mode,
+      },
     });
   }, [
     isShared,
+    mode,
     myAnswerEntry?.text,
     myName,
     nav,
     partnerAnswerEntry,
     partnerName,
     question,
+    todayKey,
   ]);
 
   const handlePlanFollowUp = useCallback(() => {
@@ -336,6 +359,10 @@ const DailySpark = () => {
   const handleStartEdit = useCallback(() => {
     setIsEditing(true);
   }, []);
+
+  const handleOpenPlus = useCallback(() => {
+    nav.navigate("AlongioPlusPaywall");
+  }, [nav]);
 
   const headerRight = useMemo(() => {
     if (viewState === "sealedInvite") return undefined;
@@ -420,10 +447,12 @@ const DailySpark = () => {
           partnerReactionOnMine={myAnswerEntry.reaction}
           myReactionOnPartner={partnerAnswerEntry?.reaction ?? null}
           aiReflection={dailySpark?.aiReflection ?? null}
+          isPlus={isPlus}
           playCelebration={justUnlocked}
           bottomInset={insets.bottom}
           onReact={handleReact}
           onEditPersonal={!isShared ? handleStartEdit : undefined}
+          onOpenPlus={handleOpenPlus}
           onKeepInDiary={handleKeepInDiary}
           onPlanFollowUp={handlePlanFollowUp}
         />

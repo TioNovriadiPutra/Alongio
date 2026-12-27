@@ -19,11 +19,16 @@ import {
 } from "@src/interfaces/authInterface";
 import { ResType } from "@src/interfaces/responseInterface";
 import {
+  isSubscriptionActive,
+  parsePlusSubscription,
+} from "@src/interfaces/plusInterface";
+import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   NotificationPreferences,
   UserMode,
   UserProfile,
 } from "@src/interfaces/stateInterface";
+import { useAuthStore } from "@src/stores/authStore";
 import { firebaseAuth, firebaseDb } from "@src/utils/firebase";
 import {
   errorResponse,
@@ -52,6 +57,53 @@ const EXPECTED_AUTH_ERROR_CODES = new Set([
   "auth/weak-password",
   "auth/too-many-requests",
 ]);
+
+const AUTH_HTTP_TIMEOUT_MS = 15_000;
+const AUTH_FIRESTORE_TIMEOUT_MS = 15_000;
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = AUTH_HTTP_TIMEOUT_MS,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (error) {
+    if ((error as { name?: string })?.name === "AbortError") {
+      throw {
+        code: "auth/network-request-failed",
+        message: "network timeout",
+      };
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function withNetworkTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs = AUTH_FIRESTORE_TIMEOUT_MS,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject({
+            code: "auth/network-request-failed",
+            message: "Check your connection and try again.",
+          });
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 const logAuthError = (context: string, error: unknown) => {
   if (!__DEV__) return;
@@ -163,7 +215,7 @@ export async function register(
         console.log("[authService] register send-otp request:", { url, uid });
       }
 
-      const response2 = await fetch(url, {
+      const response2 = await fetchWithTimeout(url, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${token}`,
@@ -231,7 +283,7 @@ export async function resendOtp(): Promise<ResType> {
       console.log("[authService] resendOtp request:", { url, uid: user.uid });
     }
 
-    const response = await fetch(url, {
+    const response = await fetchWithTimeout(url, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
@@ -273,7 +325,7 @@ export async function sendResetOtp(
       console.log("[authService] sendResetOtp request:", { url, email });
     }
 
-    const response = await fetch(url, {
+    const response = await fetchWithTimeout(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -321,7 +373,7 @@ export async function verifyResetOtp(
       console.log("[authService] verifyResetOtp request:", { url, email });
     }
 
-    const response = await fetch(url, {
+    const response = await fetchWithTimeout(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -396,7 +448,7 @@ export async function verifyOtp(body: VerifyOtpInput): Promise<ResType> {
       console.log("[authService] verifyOtp request:", { url, uid: user.uid });
     }
 
-    const response = await fetch(url, {
+    const response = await fetchWithTimeout(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -421,6 +473,8 @@ export async function verifyOtp(body: VerifyOtpInput): Promise<ResType> {
 
     await reload(user);
     await user.getIdToken(true);
+    // onAuthStateChanged does not re-fire on reload(); sync emailVerified into authStore immediately.
+    useAuthStore.getState().setUser(firebaseAuth.currentUser);
 
     return successResponse("Email verified");
   } catch (error) {
@@ -444,6 +498,7 @@ export async function setupProfile(body: SetupProfileInput): Promise<ResType> {
     }
 
     let profileUrl: string | null = body.profile_pic ?? null;
+    let profilePath: string | null = null;
 
     if (__DEV__) {
       console.log("[authService] setupProfile request:", {
@@ -460,7 +515,7 @@ export async function setupProfile(body: SetupProfileInput): Promise<ResType> {
         throw new Error("Cloudinary upload is not configured.");
       }
 
-      const uploadResponse = await fetch(
+      const uploadResponse = await fetchWithTimeout(
         `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
         {
           method: "POST",
@@ -468,8 +523,10 @@ export async function setupProfile(body: SetupProfileInput): Promise<ResType> {
           body: JSON.stringify({
             file: profileUrl,
             upload_preset: uploadPreset,
+            asset_folder: `alongio/avatars/${user.uid}`,
           }),
         },
+        20_000,
       );
 
       const json = await uploadResponse.json().catch(() => null);
@@ -490,17 +547,21 @@ export async function setupProfile(body: SetupProfileInput): Promise<ResType> {
       }
 
       profileUrl = json.secure_url;
+      profilePath = typeof json.public_id === "string" ? json.public_id : null;
     }
 
-    await setDoc(
-      doc(firebaseDb, "profiles", user.uid),
-      {
-        email: user.email,
-        username,
-        profile_pic: profileUrl,
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
+    await withNetworkTimeout(
+      setDoc(
+        doc(firebaseDb, "profiles", user.uid),
+        {
+          email: user.email,
+          username,
+          profile_pic: profileUrl,
+          profile_pic_path: profilePath,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      ),
     );
 
     if (__DEV__) {
@@ -519,7 +580,9 @@ export async function setupProfile(body: SetupProfileInput): Promise<ResType> {
     const errMsg = (error as { message?: unknown })?.message;
     const customMessage =
       typeof errMsg === "string" &&
-      (errMsg.includes("profile photo") || errMsg.includes("Display name"))
+      (errMsg.includes("profile photo") ||
+        errMsg.includes("Display name") ||
+        errMsg.includes("connection"))
         ? errMsg
         : "Couldn't save your profile. Please try again.";
 
@@ -544,17 +607,19 @@ export async function setupSpace(body: UserMode): Promise<ResType> {
       });
     }
 
-    await setDoc(
-      doc(firebaseDb, "profiles", user.uid),
-      {
-        mode: body,
-        coupleId: null,
-        activeInviteCode: null,
-        notifications: DEFAULT_NOTIFICATION_PREFERENCES,
-        personalizeSparks: true,
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
+    await withNetworkTimeout(
+      setDoc(
+        doc(firebaseDb, "profiles", user.uid),
+        {
+          mode: body,
+          coupleId: null,
+          activeInviteCode: null,
+          notifications: DEFAULT_NOTIFICATION_PREFERENCES,
+          personalizeSparks: true,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      ),
     );
 
     if (__DEV__) {
@@ -570,7 +635,13 @@ export async function setupSpace(body: UserMode): Promise<ResType> {
       console.error("[authService] setupSpace error:", error);
     }
 
-    throw errorResponse(error, "Couldn't save your space. Please try again.");
+    const errMsg = (error as { message?: unknown })?.message;
+    const customMessage =
+      typeof errMsg === "string" && errMsg.includes("connection")
+        ? errMsg
+        : "Couldn't save your space. Please try again.";
+
+    throw errorResponse(error, customMessage);
   }
 }
 
@@ -616,6 +687,11 @@ export function subscribeUserProfile(
             : DEFAULT_NOTIFICATION_PREFERENCES.togetherGrowth,
       };
 
+      const plusSubscription = parsePlusSubscription(data?.plusSubscription);
+      const isPlus =
+        data?.isPlus === true &&
+        (plusSubscription ? isSubscriptionActive(plusSubscription) : true);
+
       onChange({
         email: typeof data?.email === "string" ? data.email : null,
         username: typeof data?.username === "string" ? data.username : null,
@@ -632,6 +708,8 @@ export function subscribeUserProfile(
           typeof data?.personalizeSparks === "boolean"
             ? data.personalizeSparks
             : true,
+        isPlus,
+        plusSubscription,
       });
     },
     (error) => {

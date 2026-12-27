@@ -1,9 +1,15 @@
 import { useNavigation } from "@react-navigation/native";
 import { useMutation } from "@tanstack/react-query";
+import * as Notifications from "expo-notifications";
+import { clearAllPendingToggles } from "@src/controllers/plannerController";
+import { clearAllPendingCheckIns } from "@src/controllers/routineController";
+import { resetSparkTapRateLimit } from "@src/controllers/sparkController";
 import {
   NotificationPreferences,
   UserMode,
 } from "@src/interfaces/stateInterface";
+import { getTasks } from "@src/services/plannerService";
+import { getRoutines } from "@src/services/routineService";
 import {
   changeAccountPassword,
   ChangeAccountPasswordInput,
@@ -15,11 +21,13 @@ import {
   UpdateProfileInput,
 } from "@src/services/profileService";
 import { useAuthStore } from "@src/stores/authStore";
-import { useLoading, useToast } from "@src/stores/pageStore";
+import { useLoading, useTaskSync, useToast } from "@src/stores/pageStore";
 import { AppNavigationProp } from "@src/utils/navigation";
 import {
   cancelAllRoutineReminders,
   cancelAllTaskReminders,
+  syncAllRoutineReminders,
+  syncAllTaskReminders,
 } from "@src/utils/notificationHelper";
 import { queryClient } from "@src/utils/queryClient";
 
@@ -32,15 +40,43 @@ function useProfileController() {
 
   const nav = useNavigation<AppNavigationProp>();
 
+  const resyncLocalReminders = (
+    enabled: boolean,
+    nextMode: UserMode,
+  ) => {
+    if (!enabled) {
+      void cancelAllTaskReminders();
+      void cancelAllRoutineReminders();
+      return;
+    }
+    const coupleId = useAuthStore.getState().profile?.coupleId ?? null;
+    const includeShared = Boolean(coupleId) && nextMode !== "personal";
+    const fetchCoupleId = includeShared ? coupleId : null;
+    void Promise.all([
+      getTasks(fetchCoupleId)
+        .then((tasks) => syncAllTaskReminders(tasks, true, includeShared))
+        .catch(() => null),
+      getRoutines(fetchCoupleId)
+        .then((routines) =>
+          syncAllRoutineReminders(routines, true, includeShared),
+        )
+        .catch(() => null),
+    ]);
+  };
+
   const updateModeMutation = useMutation({
     mutationKey: ["updateExperienceMode"],
     mutationFn: (mode: UserMode) => updateExperienceMode(mode),
     onMutate: showLoading,
     onSettled: hideLoading,
     onSuccess: (response, mode) => {
-      nav.navigate("MainApp", {
+      const nextMode = response.data ?? mode;
+      const enabled =
+        useAuthStore.getState().profile?.notifications.taskReminders ?? true;
+      resyncLocalReminders(enabled, nextMode);
+      nav.popTo("MainApp", {
         screen: "Me",
-        params: { switchedMode: response.data ?? mode },
+        params: { switchedMode: nextMode },
       });
     },
     onError: (error) => showToast("failed", error.message),
@@ -48,12 +84,18 @@ function useProfileController() {
 
   const updateProfileMutation = useMutation({
     mutationKey: ["updateProfile"],
-    mutationFn: (body: UpdateProfileInput) =>
-      updateProfile(body, useAuthStore.getState().profile?.coupleId ?? null),
+    mutationFn: (body: UpdateProfileInput) => {
+      const profile = useAuthStore.getState().profile;
+      return updateProfile(
+        body,
+        profile?.coupleId ?? null,
+        profile?.activeInviteCode ?? null,
+      );
+    },
     onMutate: showLoading,
     onSettled: hideLoading,
     onSuccess: () => {
-      nav.navigate("MainApp", {
+      nav.popTo("MainApp", {
         screen: "Me",
         params: { profileUpdated: true },
       });
@@ -68,27 +110,45 @@ function useProfileController() {
     onMutate: showLoading,
     onSettled: hideLoading,
     onSuccess: () => {
-      nav.navigate("AccountSettings", { passwordUpdated: true });
+      nav.popTo("AccountSettings", { passwordUpdated: true });
     },
   });
 
   const logoutMutation = useMutation({
     mutationKey: ["logoutAccount"],
-    mutationFn: () => logoutAccount(),
-    onMutate: showLoading,
-    onSettled: hideLoading,
-    onSuccess: () => {
+    mutationFn: async () => {
+      const prevUser = useAuthStore.getState().user;
+      const prevProfile = useAuthStore.getState().profile;
+
+      clearAllPendingToggles();
+      clearAllPendingCheckIns();
+      resetSparkTapRateLimit();
+      useTaskSync.getState().clearTaskSyncing();
+      useToast.getState().hideToast();
       void cancelAllTaskReminders();
       void cancelAllRoutineReminders();
-      // Clear auth state before wiping QueryClient so mounted queries unmount instead of refetching with 401.
+      void Notifications.dismissAllNotificationsAsync().catch(() => null);
+
+      // Detach active Firestore listeners by unmounting AppRoute before revoking auth token.
+      void queryClient.cancelQueries();
       setUser(null);
       setProfile(null);
-      void setReady(false);
-      void queryClient.cancelQueries();
-      setTimeout(() => {
+      useLoading.getState().hideLoading();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      try {
+        const res = await logoutAccount();
+        void setReady(false);
         queryClient.clear();
-      }, 0);
+        return res;
+      } catch (error) {
+        setUser(prevUser);
+        setProfile(prevProfile);
+        throw error;
+      }
     },
+    onMutate: showLoading,
+    onSettled: hideLoading,
     onError: (error) => showToast("failed", error.message),
   });
 
@@ -97,10 +157,8 @@ function useProfileController() {
     mutationFn: (notifications: NotificationPreferences) =>
       updateNotificationPreferences(notifications),
     onSuccess: (_response, notifications) => {
-      if (!notifications.taskReminders) {
-        void cancelAllTaskReminders();
-        void cancelAllRoutineReminders();
-      }
+      const currentMode = useAuthStore.getState().profile?.mode ?? "couple";
+      resyncLocalReminders(notifications.taskReminders, currentMode);
     },
     onError: (error) => showToast("failed", error.message),
   });
@@ -120,8 +178,10 @@ function useProfileController() {
     changePasswordError: changePasswordMutation.error?.message ?? null,
     clearChangePasswordError: changePasswordMutation.reset,
     logoutService: () => logoutMutation.mutate(),
-    updateNotificationsService: (notifications: NotificationPreferences) =>
-      updateNotificationsMutation.mutate(notifications),
+    updateNotificationsService: (
+      notifications: NotificationPreferences,
+      onError?: () => void,
+    ) => updateNotificationsMutation.mutate(notifications, { onError }),
     updatePersonalizeSparksService: (
       enabled: boolean,
       onError?: () => void,

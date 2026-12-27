@@ -1,5 +1,5 @@
-import { useCallback } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect } from "react";
+import { BackHandler, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import Svg, { Path } from "react-native-svg";
@@ -28,8 +28,16 @@ const PartnerConnected = () => {
     : livePartnerName;
 
   const handleOpenUs = useCallback(() => {
-    nav.navigate("MainApp", { screen: "Us" });
+    nav.popTo("MainApp", { screen: "Us" });
   }, [nav]);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      handleOpenUs();
+      return true;
+    });
+    return () => sub.remove();
+  }, [handleOpenUs]);
 
   return (
     <View style={[styles.container, { paddingTop: Math.max(insets.top, 48) }]}>

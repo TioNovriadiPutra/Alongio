@@ -83,7 +83,11 @@ const MascotAnimation = ({
         {...(reducedMotion ? { progress: 1 } : {})}
         resizeMode="contain"
         renderMode="AUTOMATIC"
-        onAnimationFailure={(err) => console.warn("Lottie load error:", err)}
+        onAnimationFailure={(err) => {
+          if (__DEV__) {
+            console.warn("Lottie load error:", err);
+          }
+        }}
         style={styles.fill}
       />
     </Pressable>

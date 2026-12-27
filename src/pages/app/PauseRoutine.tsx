@@ -62,7 +62,7 @@ const PauseRoutine = () => {
   };
 
   const handleBackToRoutines = () => {
-    nav.navigate("MainApp", { screen: "Plans", params: { tab: "routines" } });
+    nav.popTo("MainApp", { screen: "Plans", params: { tab: "routines" } });
   };
 
   return (

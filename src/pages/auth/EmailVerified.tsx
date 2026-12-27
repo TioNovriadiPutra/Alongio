@@ -1,13 +1,19 @@
+import { useEffect } from "react";
 import { useNavigation } from "@react-navigation/native";
 import { AuthHeader, Button, MascotAnimation } from "@src/components/shared";
 import { colors } from "@src/styles/colors";
 import { AuthNavigationProp } from "@src/utils/navigation";
-import { StyleSheet, Text, View } from "react-native";
+import { BackHandler, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 const EmailVerified = () => {
   const nav = useNavigation<AuthNavigationProp>();
   const insets = useSafeAreaInsets();
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => true);
+    return () => sub.remove();
+  }, []);
 
   return (
     <View

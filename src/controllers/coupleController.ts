@@ -21,14 +21,59 @@ import {
   syncAcceptedCoupleInvite,
   syncDisconnectedCouple,
 } from "@src/services/coupleService";
+import { getTasks } from "@src/services/plannerService";
+import { getRoutines } from "@src/services/routineService";
 import { useAuthStore } from "@src/stores/authStore";
 import { useLoading, useToast } from "@src/stores/pageStore";
 import { AppNavigationProp } from "@src/utils/navigation";
+import {
+  syncAllRoutineReminders,
+  syncAllTaskReminders,
+} from "@src/utils/notificationHelper";
 
 const coupleSpaceKey = (coupleId: string | null) =>
   ["coupleSpace", coupleId] as const;
 const coupleInviteKey = (code: string | null) =>
   ["coupleInvite", code] as const;
+
+const isPermissionDeniedError = (error: unknown): boolean => {
+  const err = (error ?? {}) as { code?: unknown; message?: unknown };
+  const text = `${String(err.code ?? "")} ${String(err.message ?? "")}`.toLowerCase();
+  return text.includes("permission-denied") || text.includes("permission_denied");
+};
+
+function clearCoupleQueries(
+  queryClient: ReturnType<typeof useQueryClient>,
+  uid: string | null,
+  coupleId: string,
+) {
+  queryClient.removeQueries({ queryKey: coupleSpaceKey(coupleId) });
+  if (!uid) return;
+  queryClient.removeQueries({ queryKey: ["plannerTasks", uid, coupleId] });
+  queryClient.removeQueries({ queryKey: ["plannerRoutines", uid, coupleId] });
+  queryClient.removeQueries({ queryKey: ["routineOccurrences", uid, coupleId] });
+  queryClient.removeQueries({ queryKey: ["routineOccurrence", uid, coupleId] });
+  queryClient.removeQueries({ queryKey: ["diaryEntries", uid, coupleId] });
+  queryClient.removeQueries({ queryKey: ["sparkItems", uid, coupleId] });
+  queryClient.removeQueries({ queryKey: ["dailySpark", uid, coupleId] });
+  queryClient.removeQueries({ queryKey: ["sparkStreakDates", uid, coupleId] });
+  queryClient.removeQueries({ queryKey: ["sparkArchive", uid, coupleId] });
+  queryClient.removeQueries({ queryKey: ["monthlyWrapped", uid, coupleId] });
+
+  // Drop Shared local reminders immediately even if Plans isn't mounted.
+  const remindersEnabled =
+    useAuthStore.getState().profile?.notifications.taskReminders ?? true;
+  void Promise.all([
+    getTasks(null)
+      .then((tasks) => syncAllTaskReminders(tasks, remindersEnabled, false))
+      .catch(() => null),
+    getRoutines(null)
+      .then((routines) =>
+        syncAllRoutineReminders(routines, remindersEnabled, false),
+      )
+      .catch(() => null),
+  ]);
+}
 
 export function useCoupleSpace(options?: { live?: boolean }) {
   const uid = useAuthStore((state) => state.user?.uid ?? null);
@@ -48,38 +93,37 @@ export function useCoupleSpace(options?: { live?: boolean }) {
   useEffect(() => {
     if (!isLive || !coupleId) return;
 
-    return subscribeCoupleSpace(coupleId, (nextCouple) => {
-      queryClient.setQueryData(coupleSpaceKey(coupleId), nextCouple);
-
-      if (
-        nextCouple?.status === "disconnected" &&
-        syncedDisconnectRef.current !== coupleId
-      ) {
-        syncedDisconnectRef.current = coupleId;
-        if (uid) {
-          queryClient.removeQueries({
-            queryKey: ["plannerTasks", uid, coupleId],
-          });
-          queryClient.removeQueries({
-            queryKey: ["plannerRoutines", uid, coupleId],
-          });
-          queryClient.removeQueries({
-            queryKey: ["routineOccurrences", uid, coupleId],
-          });
-          queryClient.removeQueries({
-            queryKey: ["routineOccurrence", uid, coupleId],
-          });
-          queryClient.removeQueries({
-            queryKey: ["diaryEntries", uid, coupleId],
-          });
+    const triggerDisconnectSync = () => {
+      if (syncedDisconnectRef.current === coupleId) return;
+      syncedDisconnectRef.current = coupleId;
+      clearCoupleQueries(queryClient, uid, coupleId);
+      void syncDisconnectedCouple().catch(() => {
+        if (syncedDisconnectRef.current === coupleId) {
+          syncedDisconnectRef.current = null;
         }
-        void syncDisconnectedCouple().catch(() => null);
-      }
-    });
+      });
+    };
+
+    return subscribeCoupleSpace(
+      coupleId,
+      (nextCouple) => {
+        queryClient.setQueryData(coupleSpaceKey(coupleId), nextCouple);
+        if (nextCouple === null || nextCouple.status === "disconnected") {
+          triggerDisconnectSync();
+        }
+      },
+      (error) => {
+        if (isPermissionDeniedError(error)) {
+          queryClient.setQueryData(coupleSpaceKey(coupleId), null);
+          triggerDisconnectSync();
+        }
+      },
+    );
   }, [coupleId, isLive, queryClient, uid]);
 
   const couple = query.data ?? null;
-  const isConnected = Boolean(coupleId) && couple?.status !== "disconnected";
+  const isConnected =
+    Boolean(coupleId) && (couple ? couple.status !== "disconnected" : query.isLoading);
   const partner = getPartnerMember(couple, uid);
   const partnerFirstName = getFirstName(partner?.name, "Partner");
 
@@ -130,12 +174,23 @@ export function useActiveCoupleInvite(options?: {
         nextInvite.coupleId &&
         syncedAcceptRef.current !== nextInvite.coupleId
       ) {
-        syncedAcceptRef.current = nextInvite.coupleId;
-        void syncAcceptedCoupleInvite(nextInvite.coupleId)
+        const acceptedCoupleId = nextInvite.coupleId;
+        syncedAcceptRef.current = acceptedCoupleId;
+        void syncAcceptedCoupleInvite(acceptedCoupleId)
           .then(() => {
-            onAcceptedRef.current?.(nextInvite.coupleId!);
+            const currentUid = useAuthStore.getState().user?.uid ?? null;
+            if (currentUid) {
+              void queryClient.invalidateQueries({
+                queryKey: ["pendingCoupleSpark", currentUid],
+              });
+            }
+            onAcceptedRef.current?.(acceptedCoupleId);
           })
-          .catch(() => null);
+          .catch(() => {
+            if (syncedAcceptRef.current === acceptedCoupleId) {
+              syncedAcceptRef.current = null;
+            }
+          });
       }
     });
   }, [activeInviteCode, coupleId, isLive, queryClient]);
@@ -208,9 +263,15 @@ function useCoupleController() {
     onSettled: hideLoading,
     onSuccess: (response) => {
       if (!response.data) return;
+      const uid = useAuthStore.getState().user?.uid ?? null;
       void queryClient.invalidateQueries({
         queryKey: coupleSpaceKey(response.data.coupleId),
       });
+      if (uid) {
+        void queryClient.invalidateQueries({
+          queryKey: ["pendingCoupleSpark", uid],
+        });
+      }
       showToast("success", "You’re connected!");
       nav.replace("PartnerConnected", {
         partnerName: response.data.partnerName,
@@ -221,30 +282,37 @@ function useCoupleController() {
 
   const disconnectCoupleMutation = useMutation({
     mutationKey: ["disconnectCoupleSpace"],
-    mutationFn: (coupleId: string) => disconnectCoupleSpace(coupleId),
+    mutationFn: async (coupleId: string) => {
+      const uid = useAuthStore.getState().user?.uid ?? null;
+      const prevProfile = useAuthStore.getState().profile;
+
+      if (prevProfile) {
+        useAuthStore.getState().setProfile({
+          ...prevProfile,
+          coupleId: null,
+          mode: "personal",
+        });
+      }
+      clearCoupleQueries(queryClient, uid, coupleId);
+
+      // Allow active couples/{coupleId}/* onSnapshot listeners to detach before Firestore flips status to disconnected.
+      await new Promise((resolve) => setTimeout(resolve, 60));
+
+      try {
+        return await disconnectCoupleSpace(coupleId);
+      } catch (error) {
+        if (prevProfile) {
+          useAuthStore.getState().setProfile(prevProfile);
+        }
+        throw error;
+      }
+    },
     onMutate: showLoading,
     onSettled: hideLoading,
     onSuccess: (_response, coupleId) => {
       const uid = useAuthStore.getState().user?.uid ?? null;
-      queryClient.removeQueries({ queryKey: coupleSpaceKey(coupleId) });
-      if (uid) {
-        queryClient.removeQueries({
-          queryKey: ["plannerTasks", uid, coupleId],
-        });
-        queryClient.removeQueries({
-          queryKey: ["plannerRoutines", uid, coupleId],
-        });
-        queryClient.removeQueries({
-          queryKey: ["routineOccurrences", uid, coupleId],
-        });
-        queryClient.removeQueries({
-          queryKey: ["routineOccurrence", uid, coupleId],
-        });
-        queryClient.removeQueries({
-          queryKey: ["diaryEntries", uid, coupleId],
-        });
-      }
-      nav.navigate("MainApp", {
+      clearCoupleQueries(queryClient, uid, coupleId);
+      nav.popTo("MainApp", {
         screen: "Us",
         params: { disconnected: true },
       });

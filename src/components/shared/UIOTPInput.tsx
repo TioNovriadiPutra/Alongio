@@ -162,7 +162,8 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   inputBox: {
-    width: 49.67,
+    flex: 1,
+    maxWidth: 50,
     height: 60,
     borderWidth: 1,
     borderRadius: 14,

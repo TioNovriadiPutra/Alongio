@@ -6,6 +6,7 @@ import {
 } from "@react-native-firebase/auth";
 import {
   doc,
+  getDoc,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -15,8 +16,13 @@ import {
   NotificationPreferences,
   UserMode,
 } from "@src/interfaces/stateInterface";
+import { deleteDiaryPhotoInBackground } from "@src/services/diaryService";
 import { firebaseAuth, firebaseDb } from "@src/utils/firebase";
-import { mapError, successResponse } from "@src/utils/serviceHelper";
+import {
+  mapChangePasswordError,
+  mapError,
+  successResponse,
+} from "@src/utils/serviceHelper";
 
 export type UpdateProfileInput = {
   username: string;
@@ -54,9 +60,11 @@ export async function updateExperienceMode(
       mode,
     );
   } catch (error) {
-    throw mapError(
-      error,
-      "Couldn't switch your experience mode. Please try again.",
+    throw new Error(
+      mapError(
+        error,
+        "Couldn't switch your experience mode. Please try again.",
+      ),
     );
   }
 }
@@ -64,7 +72,11 @@ export async function updateExperienceMode(
 export async function updateProfile(
   body: UpdateProfileInput,
   coupleId: string | null = null,
+  activeInviteCode: string | null = null,
 ): Promise<ResType> {
+  let uploadedPhotoPath: string | null = null;
+  let uploadedPhotoUrl: string | null = null;
+
   try {
     const user = firebaseAuth.currentUser;
 
@@ -75,41 +87,88 @@ export async function updateProfile(
       throw new Error("Enter a display name to save.");
     }
 
+    const profileRef = doc(firebaseDb, "profiles", user.uid);
+    const existingSnap = await getDoc(profileRef);
+    const existingData = existingSnap.exists()
+      ? (existingSnap.data() as Record<string, unknown>)
+      : {};
+    const prevPhotoUrl =
+      typeof existingData.profile_pic === "string"
+        ? existingData.profile_pic
+        : null;
+    const prevPhotoPath =
+      typeof existingData.profile_pic_path === "string"
+        ? existingData.profile_pic_path
+        : null;
+
     let nextPhotoUrl = body.profile_pic;
+    let nextPhotoPath: string | null | undefined =
+      body.profile_pic === null ? null : undefined;
 
     if (nextPhotoUrl && nextPhotoUrl.startsWith("data:")) {
-      const cloudName = process.env.EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME;
-      const uploadPreset = process.env.EXPO_PUBLIC_CLOUDINARY_UPLOAD_PRESET;
-
-      const response = await fetch(
-        `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            file: nextPhotoUrl,
-            upload_preset: uploadPreset,
-          }),
-        },
-      );
-
-      const json = await response.json();
-      if (!response.ok || !json?.secure_url) {
+      const cloudName = process.env.EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME?.trim();
+      const uploadPreset =
+        process.env.EXPO_PUBLIC_CLOUDINARY_UPLOAD_PRESET?.trim();
+      if (!cloudName || !uploadPreset) {
         throw new Error("Couldn't upload your profile photo.");
       }
 
-      nextPhotoUrl = json.secure_url;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 20_000);
+      try {
+        const response = await fetch(
+          `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              file: nextPhotoUrl,
+              upload_preset: uploadPreset,
+              asset_folder: `alongio/avatars/${user.uid}`,
+            }),
+            signal: controller.signal,
+          },
+        );
+
+        const json = (await response.json().catch(() => null)) as {
+          secure_url?: unknown;
+          public_id?: unknown;
+        } | null;
+        if (!response.ok || typeof json?.secure_url !== "string") {
+          throw new Error("Couldn't upload your profile photo.");
+        }
+
+        nextPhotoUrl = json.secure_url;
+        uploadedPhotoUrl = json.secure_url;
+        uploadedPhotoPath =
+          typeof json.public_id === "string" ? json.public_id : null;
+        nextPhotoPath = uploadedPhotoPath;
+      } finally {
+        clearTimeout(timeoutId);
+      }
     }
 
     await setDoc(
-      doc(firebaseDb, "profiles", user.uid),
+      profileRef,
       {
         username: trimmedName,
         ...(nextPhotoUrl !== undefined ? { profile_pic: nextPhotoUrl } : {}),
+        ...(nextPhotoPath !== undefined
+          ? { profile_pic_path: nextPhotoPath }
+          : {}),
         updatedAt: serverTimestamp(),
       },
       { merge: true },
     );
+
+    // Clean up previous avatar in background when replaced or removed.
+    const photoChanged =
+      nextPhotoUrl !== undefined && nextPhotoUrl !== prevPhotoUrl;
+    if (photoChanged && (prevPhotoPath || prevPhotoUrl)) {
+      deleteDiaryPhotoInBackground(prevPhotoPath, prevPhotoUrl);
+    }
+    uploadedPhotoPath = null;
+    uploadedPhotoUrl = null;
 
     if (coupleId) {
       try {
@@ -134,16 +193,46 @@ export async function updateProfile(
       }
     }
 
+    if (activeInviteCode) {
+      try {
+        await updateDoc(doc(firebaseDb, "coupleInvites", activeInviteCode), {
+          inviterName: trimmedName,
+          ...(nextPhotoUrl !== undefined ? { inviterPhoto: nextPhotoUrl } : {}),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (syncError) {
+        // Non-blocking: invite may already be accepted, canceled, or expired.
+        if (__DEV__) {
+          console.error(
+            "[profileService] active invite sync skipped:",
+            syncError,
+          );
+        }
+      }
+    }
+
     if (__DEV__) {
       console.log("[profileService] updateProfile ok");
     }
 
     return successResponse("Your profile changes are saved.");
   } catch (error) {
+    if (uploadedPhotoPath || uploadedPhotoUrl) {
+      deleteDiaryPhotoInBackground(uploadedPhotoPath, uploadedPhotoUrl);
+    }
     if (__DEV__) {
       console.error("[profileService] updateProfile error:", error);
     }
-    throw mapError(error, "Couldn't save your profile. Please try again.");
+    if (
+      error instanceof Error &&
+      (error.message === "Enter a display name to save." ||
+        error.message === "Couldn't upload your profile photo.")
+    ) {
+      throw error;
+    }
+    throw new Error(
+      mapError(error, "Couldn't save your profile. Please try again."),
+    );
   }
 }
 
@@ -163,26 +252,8 @@ export async function changeAccountPassword(
     await updatePassword(user, body.newPassword);
 
     return successResponse("Your new password is ready to use.");
-  } catch (error: any) {
-    const code = error?.code;
-
-    if (
-      code === "auth/wrong-password" ||
-      code === "auth/invalid-credential" ||
-      code === "auth/invalid-login-credentials"
-    ) {
-      throw new Error("Your current password is incorrect.");
-    }
-
-    if (code === "auth/weak-password") {
-      throw new Error("Use at least 8 characters for the new password.");
-    }
-
-    if (code === "auth/too-many-requests") {
-      throw new Error("Too many attempts. Please try again later.");
-    }
-
-    throw mapError(error, "Couldn't update your password. Please try again.");
+  } catch (error) {
+    throw new Error(mapChangePasswordError(error));
   }
 }
 
@@ -191,7 +262,9 @@ export async function logoutAccount(): Promise<ResType> {
     await signOut(firebaseAuth);
     return successResponse("You’ve been signed out.");
   } catch (error) {
-    throw mapError(error, "Couldn't sign out right now. Please try again.");
+    throw new Error(
+      mapError(error, "Couldn't sign out right now. Please try again."),
+    );
   }
 }
 
@@ -214,9 +287,11 @@ export async function updateNotificationPreferences(
 
     return successResponse("Notification preferences updated.", notifications);
   } catch (error) {
-    throw mapError(
-      error,
-      "Couldn't save your notification preferences. Please try again.",
+    throw new Error(
+      mapError(
+        error,
+        "Couldn't save your notification preferences. Please try again.",
+      ),
     );
   }
 }
@@ -250,9 +325,11 @@ export async function updatePersonalizeSparks(
     if (__DEV__) {
       console.error("[profileService] updatePersonalizeSparks error:", error);
     }
-    throw mapError(
-      error,
-      "Couldn't save your privacy preference. Please try again.",
+    throw new Error(
+      mapError(
+        error,
+        "Couldn't save your privacy preference. Please try again.",
+      ),
     );
   }
 }
