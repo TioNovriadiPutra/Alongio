@@ -214,13 +214,15 @@ export async function cancelSandboxPlus(): Promise<ResType> {
   }
 }
 
-export async function syncCouplePlusEntitlement(): Promise<void> {
+export async function syncCouplePlusEntitlement(): Promise<boolean> {
   try {
     await callPlusEndpoint("/sync-couple");
+    return true;
   } catch (error) {
     if (__DEV__) {
       console.error("[plusService] syncCouplePlusEntitlement error:", error);
     }
+    return false;
   }
 }
 
@@ -281,6 +283,6 @@ export async function getBillingInvoices(): Promise<BillingInvoiceItem[]> {
     if (__DEV__) {
       console.error("[plusService] getBillingInvoices error:", error);
     }
-    return [];
+    throw new Error("Couldn't load billing invoices. Pull to refresh.");
   }
 }

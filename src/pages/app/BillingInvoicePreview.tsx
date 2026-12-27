@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRoute } from "@react-navigation/native";
 import Svg, { Path } from "react-native-svg";
@@ -7,7 +7,6 @@ import { PressableScale, ScreenHeader } from "@src/components/shared";
 import useBillingController from "@src/controllers/billingController";
 import { useCoupleSpace } from "@src/controllers/coupleController";
 import { useBillingInvoices } from "@src/controllers/plusController";
-import { getBillingInvoiceById } from "@src/interfaces/billingInterface";
 import { getFirstName } from "@src/interfaces/coupleInterface";
 import { PLUS_SPARK_STAR_PATH } from "@src/interfaces/plusInterface";
 import { useAuthStore } from "@src/stores/authStore";
@@ -21,14 +20,12 @@ const BillingInvoicePreview = () => {
   const route = useRoute<BillingInvoicePreviewRouteProp>();
   const insets = useSafeAreaInsets();
   const { isConnected, partnerFirstName } = useCoupleSpace();
-  const { invoices } = useBillingInvoices();
+  const { invoices, isLoading } = useBillingInvoices();
   const { printInvoicePdf, shareInvoicePdf, isExportingPdf } =
     useBillingController();
 
-  const invoice =
-    invoices.find((item) => item.id === route.params?.invoiceId) ??
-    getBillingInvoiceById(route.params?.invoiceId);
-  const isPaid = invoice.status === "paid";
+  const invoice = invoices.find((item) => item.id === route.params?.invoiceId);
+  const isPaid = invoice?.status === "paid";
   const myFirstName = getFirstName(profile?.username, "You");
   const fullName = profile?.username?.trim() || myFirstName;
   const email = profile?.email ?? user?.email ?? "member@alongio.app";
@@ -37,6 +34,7 @@ const BillingInvoicePreview = () => {
     : `Personal Space: ${myFirstName}`;
 
   const handleSavePdf = useCallback(() => {
+    if (!invoice) return;
     printInvoicePdf({
       invoice,
       billedToName: fullName,
@@ -46,6 +44,7 @@ const BillingInvoicePreview = () => {
   }, [email, fullName, invoice, printInvoicePdf, spaceSummary]);
 
   const handleSharePdf = useCallback(() => {
+    if (!invoice) return;
     shareInvoicePdf({
       invoice,
       billedToName: fullName,
@@ -53,6 +52,26 @@ const BillingInvoicePreview = () => {
       spaceSummary,
     });
   }, [email, fullName, invoice, shareInvoicePdf, spaceSummary]);
+
+  if (!invoice) {
+    return (
+      <View style={[styles.screen, { paddingTop: Math.max(insets.top, 48) }]}>
+        <ScreenHeader title="PDF Invoice" />
+        <View style={styles.emptyWrap}>
+          {isLoading ? (
+            <ActivityIndicator color={colors["ink"]} />
+          ) : (
+            <View style={styles.emptyCard}>
+              <Text style={styles.emptyTitle}>Invoice not found</Text>
+              <Text style={styles.emptySub}>
+                This receipt isn’t available on your account.
+              </Text>
+            </View>
+          )}
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.screen, { paddingTop: Math.max(insets.top, 48) }]}>
@@ -749,5 +768,29 @@ const styles = StyleSheet.create({
     fontFamily: "DMBold",
     fontSize: 14.5,
     color: colors["ink"],
+  },
+  emptyWrap: {
+    flex: 1,
+    paddingHorizontal: 20,
+    justifyContent: "center",
+  },
+  emptyCard: {
+    borderRadius: 20,
+    borderWidth: 1.4,
+    borderColor: colors["ink"],
+    backgroundColor: colors["cream"],
+    padding: 20,
+    gap: 6,
+  },
+  emptyTitle: {
+    fontFamily: "SpaceBold",
+    fontSize: 17,
+    color: colors["ink"],
+  },
+  emptySub: {
+    fontFamily: "DMRegular",
+    fontSize: 13.5,
+    lineHeight: 19,
+    color: colors["muted"],
   },
 });

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { Response } from "express";
 import { FieldValue } from "firebase-admin/firestore";
 import { env } from "../config/env";
@@ -43,13 +44,14 @@ const buildInvoiceNumber = (now: Date): string => {
   const y = now.getUTCFullYear();
   const m = String(now.getUTCMonth() + 1).padStart(2, "0");
   const d = String(now.getUTCDate()).padStart(2, "0");
-  const suffix = String(now.getTime()).slice(-3);
-  return `INV-${y}-${m}${d}${suffix}`;
+  const rand = crypto.randomBytes(2).toString("hex").toUpperCase();
+  return `INV-${y}-${m}${d}-${rand}`;
 };
 
 const buildOrderId = (now: Date): string => {
-  const tail = String(now.getTime()).slice(-8);
-  return `SBX.${tail.slice(0, 4)}-${tail.slice(4)}`;
+  const tail = String(now.getTime()).slice(-6);
+  const rand = crypto.randomBytes(2).toString("hex").toUpperCase();
+  return `SBX.${tail.slice(0, 4)}-${tail.slice(4)}${rand}`;
 };
 
 const isRecordActive = (
@@ -132,46 +134,10 @@ export async function activateSandboxPlus(
     };
 
     const activeCoupleId = await findActiveCoupleIdForUser(uid);
-
-    // Prevent double-billing when partner already covers this couple space.
-    if (activeCoupleId) {
-      const coupleSnap = await adminDb
-        .collection("couples")
-        .doc(activeCoupleId)
-        .get();
-      const coupleData = coupleSnap.data();
-      if (isRecordActive(coupleData)) {
-        const coupleSub = coupleData?.plusSubscription as
-          | Record<string, unknown>
-          | undefined;
-        const ownerUid =
-          typeof coupleSub?.ownerUid === "string" ? coupleSub.ownerUid : "";
-        if (ownerUid && ownerUid !== uid) {
-          return res.status(409).json({
-            success: false,
-            message:
-              "Your couple space already has an active Alongio Plus plan shared by your partner.",
-            data: {},
-          });
-        }
-      }
-    }
-
     const profileRef = adminDb.collection("profiles").doc(uid);
-    const existingProfileSnap = await profileRef.get();
-    const existingProfileData = existingProfileSnap.data();
-    if (isRecordActive(existingProfileData)) {
-      const existingSub = existingProfileData?.plusSubscription as
-        | Record<string, unknown>
-        | undefined;
-      if (existingSub?.plan === plan) {
-        return res.status(409).json({
-          success: false,
-          message: "You’re already on this Alongio Plus plan.",
-          data: {},
-        });
-      }
-    }
+    const coupleRef = activeCoupleId
+      ? adminDb.collection("couples").doc(activeCoupleId)
+      : null;
 
     const invoiceNumber = buildInvoiceNumber(now);
     const invoiceId = invoiceNumber.toLowerCase();
@@ -183,55 +149,109 @@ export async function activateSandboxPlus(
         : "$0.00"
       : MONTHLY_PRICE[currency];
 
-    const batch = adminDb.batch();
+    // Enforce double-billing and same-plan guards atomically to prevent concurrent duplicate invoices.
+    const txResult = await adminDb.runTransaction(async (tx) => {
+      const [existingProfileSnap, coupleSnap] = await Promise.all([
+        tx.get(profileRef),
+        coupleRef ? tx.get(coupleRef) : Promise.resolve(null),
+      ]);
 
-    batch.set(
-      profileRef,
-      {
-        isPlus: true,
-        plusExpiresAt: renewsAtMs,
-        subscriptionStatus: subscription.status,
-        plusSubscription: subscription,
-        updatedAt: FieldValue.serverTimestamp(),
-      },
-      { merge: true },
-    );
+      if (coupleSnap?.exists) {
+        const coupleData = coupleSnap.data();
+        const members = Array.isArray(coupleData?.memberUids)
+          ? coupleData.memberUids
+          : [];
+        if (
+          coupleData?.status === "active" &&
+          members.includes(uid) &&
+          isRecordActive(coupleData, nowMs)
+        ) {
+          const coupleSub = coupleData.plusSubscription as
+            | Record<string, unknown>
+            | undefined;
+          const ownerUid =
+            typeof coupleSub?.ownerUid === "string" ? coupleSub.ownerUid : "";
+          if (ownerUid && ownerUid !== uid) {
+            return {
+              conflict:
+                "Your couple space already has an active Alongio Plus plan shared by your partner.",
+            };
+          }
+        }
+      }
 
-    if (activeCoupleId) {
-      batch.update(adminDb.collection("couples").doc(activeCoupleId), {
-        isPlus: true,
-        plusExpiresAt: renewsAtMs,
-        subscriptionStatus: subscription.status,
-        plusSubscription: subscription,
-        updatedAt: FieldValue.serverTimestamp(),
+      const existingProfileData = existingProfileSnap.data();
+      if (isRecordActive(existingProfileData, nowMs)) {
+        const existingSub = existingProfileData?.plusSubscription as
+          | Record<string, unknown>
+          | undefined;
+        if (existingSub?.plan === plan) {
+          return { conflict: "You’re already on this Alongio Plus plan." };
+        }
+      }
+
+      tx.set(
+        profileRef,
+        {
+          isPlus: true,
+          plusExpiresAt: renewsAtMs,
+          subscriptionStatus: subscription.status,
+          plusSubscription: subscription,
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true },
+      );
+
+      if (coupleRef && coupleSnap?.exists) {
+        const coupleData = coupleSnap.data();
+        const members = Array.isArray(coupleData?.memberUids)
+          ? coupleData.memberUids
+          : [];
+        if (coupleData?.status === "active" && members.includes(uid)) {
+          tx.update(coupleRef, {
+            isPlus: true,
+            plusExpiresAt: renewsAtMs,
+            subscriptionStatus: subscription.status,
+            plusSubscription: subscription,
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        }
+      }
+
+      tx.set(profileRef.collection("billingInvoices").doc(invoiceId), {
+        invoiceNumber,
+        planTitle: isYearly ? "7-Day Free Trial" : "Alongio Plus · Monthly",
+        shortPlanLabel: isYearly
+          ? "Alongio Plus (7-Day Trial)"
+          : "Alongio Plus (Monthly)",
+        pdfPlanHeading: isYearly
+          ? "Alongio Plus — 7-Day Free Trial"
+          : "Alongio Plus — Monthly Plan",
+        issueDate,
+        billingPeriod: `${issueDate} – ${endDate}`,
+        storeChannel,
+        storeOrderId: buildOrderId(now),
+        amount,
+        currency,
+        totalWithCurrency: `${amount} ${currency}`,
+        status: isYearly ? "trial" : "paid",
+        description: isYearly
+          ? "7-day introductory trial for One Plan for Two with full access to Spark Magic AI, all 7 themed decks, Monthly Wrapped & Archive."
+          : "One Plan for Two: 40 Spark Magic AI/mo, all 7 themed card decks, AI Micro-Reflections, Monthly Wrapped & unlimited Spark List/Archive.",
+        createdAtMs: nowMs,
+        createdAt: FieldValue.serverTimestamp(),
       });
-    }
 
-    batch.set(profileRef.collection("billingInvoices").doc(invoiceId), {
-      invoiceNumber,
-      planTitle: isYearly ? "7-Day Free Trial" : "Alongio Plus · Monthly",
-      shortPlanLabel: isYearly
-        ? "Alongio Plus (7-Day Trial)"
-        : "Alongio Plus (Monthly)",
-      pdfPlanHeading: isYearly
-        ? "Alongio Plus — 7-Day Free Trial"
-        : "Alongio Plus — Monthly Plan",
-      issueDate,
-      billingPeriod: `${issueDate} – ${endDate}`,
-      storeChannel,
-      storeOrderId: buildOrderId(now),
-      amount,
-      currency,
-      totalWithCurrency: `${amount} ${currency}`,
-      status: isYearly ? "trial" : "paid",
-      description: isYearly
-        ? "7-day introductory trial for One Plan for Two with full access to Spark Magic AI, all 7 themed decks, Monthly Wrapped & Archive."
-        : "One Plan for Two: 40 Spark Magic AI/mo, all 7 themed card decks, AI Micro-Reflections, Monthly Wrapped & unlimited Spark List/Archive.",
-      createdAtMs: nowMs,
-      createdAt: FieldValue.serverTimestamp(),
+      return { conflict: null };
     });
 
-    await batch.commit();
+    if (txResult.conflict) {
+      return res.status(409).json({
+        success: false,
+        message: txResult.conflict,
+        data: {},
+      });
+    }
 
     return res.status(200).json({
       success: true,
@@ -356,7 +376,25 @@ export async function syncCouplePlus(req: AuthenticatedRequest, res: Response) {
     }
 
     if (isRecordActive(profileData)) {
-      await adminDb.collection("couples").doc(activeCoupleId).update({
+      const coupleRef = adminDb.collection("couples").doc(activeCoupleId);
+      const coupleSnap = await coupleRef.get();
+      const coupleData = coupleSnap.data();
+      if (isRecordActive(coupleData)) {
+        const coupleSub = coupleData?.plusSubscription as
+          | Record<string, unknown>
+          | undefined;
+        const ownerUid =
+          typeof coupleSub?.ownerUid === "string" ? coupleSub.ownerUid : "";
+        if (ownerUid && ownerUid !== uid) {
+          return res.status(200).json({
+            success: true,
+            message: "Couple space is already covered by your partner's Plus plan.",
+            data: { synced: false },
+          });
+        }
+      }
+
+      await coupleRef.update({
         isPlus: true,
         plusExpiresAt: profileData?.plusExpiresAt ?? null,
         subscriptionStatus: profileData?.subscriptionStatus ?? "active",
@@ -402,13 +440,26 @@ export async function restorePlus(req: AuthenticatedRequest, res: Response) {
 
     if (isRecordActive(profileData)) {
       if (activeCoupleId) {
-        await adminDb.collection("couples").doc(activeCoupleId).update({
-          isPlus: true,
-          plusExpiresAt: profileData?.plusExpiresAt ?? null,
-          subscriptionStatus: profileData?.subscriptionStatus ?? "active",
-          plusSubscription: profileData?.plusSubscription ?? null,
-          updatedAt: FieldValue.serverTimestamp(),
-        });
+        const coupleRef = adminDb.collection("couples").doc(activeCoupleId);
+        const coupleSnap = await coupleRef.get();
+        const coupleData = coupleSnap.data();
+        const coupleSub = coupleData?.plusSubscription as
+          | Record<string, unknown>
+          | undefined;
+        const ownerUid =
+          typeof coupleSub?.ownerUid === "string" ? coupleSub.ownerUid : "";
+        const coveredByPartner =
+          isRecordActive(coupleData) && Boolean(ownerUid) && ownerUid !== uid;
+
+        if (!coveredByPartner) {
+          await coupleRef.update({
+            isPlus: true,
+            plusExpiresAt: profileData?.plusExpiresAt ?? null,
+            subscriptionStatus: profileData?.subscriptionStatus ?? "active",
+            plusSubscription: profileData?.plusSubscription ?? null,
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        }
       }
       return res.status(200).json({
         success: true,

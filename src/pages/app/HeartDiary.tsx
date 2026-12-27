@@ -326,7 +326,7 @@ const HeartDiary = () => {
           ) : showError ? (
             <DiaryStateCard variant="error" onAction={handleRefresh} />
           ) : recentEntries.length === 0 ? (
-            <>
+            <View style={styles.emptyStack}>
               {!isShared && (
                 <PressableScale
                   scaleTo={0.98}
@@ -361,7 +361,7 @@ const HeartDiary = () => {
                 </PressableScale>
               )}
               <DiaryStateCard variant="empty" onAction={handleNewEntry} />
-            </>
+            </View>
           ) : (
             <>
               {isShared ? (
@@ -621,6 +621,9 @@ const styles = StyleSheet.create({
   },
   bodySection: {
     marginTop: 16,
+  },
+  emptyStack: {
+    gap: 16,
   },
   moodPrompt: {
     minHeight: 60,

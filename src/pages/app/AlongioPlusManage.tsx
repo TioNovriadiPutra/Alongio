@@ -58,8 +58,9 @@ const AlongioPlusManage = () => {
   const { cancelPlus, restorePlus, isMutatingPlus } = usePlusController();
   const { usage, remaining } = useSparkMagicUsage();
 
-  const plan = route.params?.plan ?? activePlan;
-  const currency = route.params?.currency ?? activeCurrency;
+  const plan = subscription?.plan ?? route.params?.plan ?? activePlan;
+  const currency =
+    subscription?.currency ?? route.params?.currency ?? activeCurrency;
   const offer = PLUS_OFFERS[currency];
   const isYearly = plan === "yearly";
 
