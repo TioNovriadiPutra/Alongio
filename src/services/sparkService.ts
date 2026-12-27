@@ -17,6 +17,11 @@ import {
   writeBatch,
 } from "@react-native-firebase/firestore";
 import type { VisibilityOptionValue } from "@src/components/shared/VisibilityPickerSheet";
+import {
+  isSubscriptionActive,
+  parsePlusSubscription,
+  PLUS_SPARK_MAGIC_LIMIT,
+} from "@src/interfaces/plusInterface";
 import { ResType } from "@src/interfaces/responseInterface";
 import {
   CreateSparkItemInput,
@@ -339,7 +344,7 @@ export async function getRecentDailySparkDates(
 export async function getDailySparkArchive(
   mode: SparkSpaceTab,
   coupleId: string | null,
-  maxDays = 14,
+  maxDays: number | null = 14,
 ): Promise<DailySparkRecord[]> {
   try {
     const user = firebaseAuth.currentUser;
@@ -353,16 +358,19 @@ export async function getDailySparkArchive(
         : userDailySparksCollection(user.uid);
 
     const snap = await getDocs(
-      query(col, orderBy("updatedAt", "desc"), limit(30)),
+      query(col, orderBy("updatedAt", "desc"), limit(maxDays === null ? 200 : 30)),
     );
 
-    const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate() - maxDays);
-    const cutoffKey = toSparkDateKey(cutoff);
+    let cutoffKey: string | null = null;
+    if (maxDays !== null) {
+      const cutoff = new Date();
+      cutoff.setDate(cutoff.getDate() - maxDays);
+      cutoffKey = toSparkDateKey(cutoff);
+    }
 
     const records: DailySparkRecord[] = [];
     snap.docs.forEach((docSnap) => {
-      if (docSnap.id < cutoffKey) return;
+      if (cutoffKey && docSnap.id < cutoffKey) return;
       const mapped = mapDailySparkDoc(
         docSnap.id,
         docSnap.data() as Record<string, unknown>,
@@ -1511,6 +1519,23 @@ export async function getSparkMagicUsage(): Promise<SparkMagicUsage> {
   try {
     const snap = await getDoc(doc(firebaseDb, "profiles", user.uid));
     const data = snap.exists() ? (snap.data() as Record<string, unknown>) : {};
+    const profileSub = parsePlusSubscription(data.plusSubscription);
+    let hasPlus =
+      data.isPlus === true &&
+      (profileSub ? isSubscriptionActive(profileSub) : true);
+    if (!hasPlus && typeof data.coupleId === "string" && data.coupleId.trim()) {
+      const coupleSnap = await getDoc(
+        doc(firebaseDb, "couples", data.coupleId.trim()),
+      );
+      const coupleData = coupleSnap.exists()
+        ? (coupleSnap.data() as Record<string, unknown>)
+        : {};
+      const coupleSub = parsePlusSubscription(coupleData.plusSubscription);
+      hasPlus =
+        coupleData.status === "active" &&
+        coupleData.isPlus === true &&
+        (coupleSub ? isSubscriptionActive(coupleSub) : true);
+    }
     const usage =
       data.sparkMagicUsage && typeof data.sparkMagicUsage === "object"
         ? (data.sparkMagicUsage as Record<string, unknown>)
@@ -1519,7 +1544,11 @@ export async function getSparkMagicUsage(): Promise<SparkMagicUsage> {
       usage && usage.monthKey === monthKey && typeof usage.usedCount === "number"
         ? Math.max(0, Math.floor(usage.usedCount))
         : 0;
-    return { monthKey, usedCount, limit: FREE_SPARK_MAGIC_LIMIT };
+    return {
+      monthKey,
+      usedCount,
+      limit: hasPlus ? PLUS_SPARK_MAGIC_LIMIT : FREE_SPARK_MAGIC_LIMIT,
+    };
   } catch (error) {
     if (__DEV__) {
       console.error("[sparkService] getSparkMagicUsage error:", error);
@@ -1534,30 +1563,63 @@ export async function incrementSparkMagicUsage(): Promise<SparkMagicUsage> {
   if (!user) throw { status: 401 };
 
   const profileRef = doc(firebaseDb, "profiles", user.uid);
-  const nextCount = await runTransaction(firebaseDb, async (tx) => {
-    const snap = await tx.get(profileRef);
-    const data = snap.exists() ? (snap.data() as Record<string, unknown>) : {};
-    const usage =
-      data.sparkMagicUsage && typeof data.sparkMagicUsage === "object"
-        ? (data.sparkMagicUsage as Record<string, unknown>)
-        : null;
-    const prevCount =
-      usage && usage.monthKey === monthKey && typeof usage.usedCount === "number"
-        ? Math.max(0, Math.floor(usage.usedCount))
-        : 0;
-    const updated = prevCount + 1;
-    tx.set(
-      profileRef,
-      {
-        sparkMagicUsage: { monthKey, usedCount: updated },
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    );
-    return updated;
-  });
+  const { nextCount, hasOwnPlus, coupleId } = await runTransaction(
+    firebaseDb,
+    async (tx) => {
+      const snap = await tx.get(profileRef);
+      const data = snap.exists() ? (snap.data() as Record<string, unknown>) : {};
+      const usage =
+        data.sparkMagicUsage && typeof data.sparkMagicUsage === "object"
+          ? (data.sparkMagicUsage as Record<string, unknown>)
+          : null;
+      const prevCount =
+        usage &&
+        usage.monthKey === monthKey &&
+        typeof usage.usedCount === "number"
+          ? Math.max(0, Math.floor(usage.usedCount))
+          : 0;
+      const updated = prevCount + 1;
+      const profileSub = parsePlusSubscription(data.plusSubscription);
+      const ownPlus =
+        data.isPlus === true &&
+        (profileSub ? isSubscriptionActive(profileSub) : true);
+      tx.set(
+        profileRef,
+        {
+          sparkMagicUsage: { monthKey, usedCount: updated },
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
+      return {
+        nextCount: updated,
+        hasOwnPlus: ownPlus,
+        coupleId:
+          typeof data.coupleId === "string" && data.coupleId.trim()
+            ? data.coupleId.trim()
+            : null,
+      };
+    },
+  );
 
-  return { monthKey, usedCount: nextCount, limit: FREE_SPARK_MAGIC_LIMIT };
+  let hasPlus = hasOwnPlus;
+  if (!hasPlus && coupleId) {
+    const coupleSnap = await getDoc(doc(firebaseDb, "couples", coupleId));
+    const coupleData = coupleSnap.exists()
+      ? (coupleSnap.data() as Record<string, unknown>)
+      : {};
+    const coupleSub = parsePlusSubscription(coupleData.plusSubscription);
+    hasPlus =
+      coupleData.status === "active" &&
+      coupleData.isPlus === true &&
+      (coupleSub ? isSubscriptionActive(coupleSub) : true);
+  }
+
+  return {
+    monthKey,
+    usedCount: nextCount,
+    limit: hasPlus ? PLUS_SPARK_MAGIC_LIMIT : FREE_SPARK_MAGIC_LIMIT,
+  };
 }
 
 export async function generateSparkMagic(

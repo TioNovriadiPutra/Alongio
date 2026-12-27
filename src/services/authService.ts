@@ -19,6 +19,10 @@ import {
 } from "@src/interfaces/authInterface";
 import { ResType } from "@src/interfaces/responseInterface";
 import {
+  isSubscriptionActive,
+  parsePlusSubscription,
+} from "@src/interfaces/plusInterface";
+import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   NotificationPreferences,
   UserMode,
@@ -683,6 +687,11 @@ export function subscribeUserProfile(
             : DEFAULT_NOTIFICATION_PREFERENCES.togetherGrowth,
       };
 
+      const plusSubscription = parsePlusSubscription(data?.plusSubscription);
+      const isPlus =
+        data?.isPlus === true &&
+        (plusSubscription ? isSubscriptionActive(plusSubscription) : true);
+
       onChange({
         email: typeof data?.email === "string" ? data.email : null,
         username: typeof data?.username === "string" ? data.username : null,
@@ -699,6 +708,8 @@ export function subscribeUserProfile(
           typeof data?.personalizeSparks === "boolean"
             ? data.personalizeSparks
             : true,
+        isPlus,
+        plusSubscription,
       });
     },
     (error) => {

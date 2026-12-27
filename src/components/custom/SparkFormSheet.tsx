@@ -35,8 +35,8 @@ import { motion } from "@src/styles/motion";
 
 type SparkFormValues = {
   title: string;
-  category: SparkCategory;
-  visibility: VisibilityOptionValue;
+  category: SparkCategory | null;
+  visibility: VisibilityOptionValue | null;
   notes: string;
   options?: SparkOptionDraft[];
 };
@@ -76,28 +76,25 @@ const SparkFormSheet = ({
     reduceMotion: ReduceMotion.System,
   });
 
-  const defaultVisibility: VisibilityOptionValue =
-    initialValues?.visibility === "Shared" && isConnected
-      ? "Shared"
-      : "Personal";
+  const defaultVisibility: VisibilityOptionValue | null =
+    initialValues?.visibility === "Shared"
+      ? isConnected
+        ? "Shared"
+        : null
+      : (initialValues?.visibility ?? null);
 
   const {
     control,
     handleSubmit,
-    setValue,
-    watch,
     formState: { errors },
   } = useForm<SparkFormValues>({
     defaultValues: {
       title: initialValues?.title ?? "",
-      category: initialValues?.category ?? "Little Date",
+      category: initialValues?.category ?? null,
       visibility: defaultVisibility,
       notes: initialValues?.notes ?? "",
     },
   });
-
-  const selectedCategory = watch("category");
-  const selectedVisibility = watch("visibility");
 
   const handleClose = useCallback(() => {
     if (isSaving) return;
@@ -128,19 +125,6 @@ const SparkFormSheet = ({
     [],
   );
 
-  const handleSelectCategory = (category: SparkCategory) => {
-    if (isSaving) return;
-    Haptics.selectionAsync();
-    setValue("category", category);
-  };
-
-  const handleSelectVisibility = (visibility: VisibilityOptionValue) => {
-    if (isSaving) return;
-    if (visibility === "Shared" && !isConnected) return;
-    Haptics.selectionAsync();
-    setValue("visibility", visibility);
-  };
-
   const handleAddOption = () => {
     const trimmed = optionDraft.trim();
     if (!trimmed || options.length >= MAX_SPARK_OPTIONS) {
@@ -161,6 +145,7 @@ const SparkFormSheet = ({
   };
 
   const handleFormSubmit = (data: SparkFormValues) => {
+    if (!data.category || !data.visibility) return;
     Keyboard.dismiss();
     const pendingDraft = optionDraft.trim();
     const finalOptions =
@@ -254,104 +239,142 @@ const SparkFormSheet = ({
 
         <View style={styles.fieldGroup}>
           <Text style={styles.label}>CATEGORY</Text>
-          <View style={styles.categoryWrap}>
-            {VALID_SPARK_CATEGORIES.map((category) => {
-              const isSelected = selectedCategory === category;
-              return (
-                <PressableScale
-                  key={category}
-                  scaleTo={0.95}
-                  disabled={isSaving}
-                  style={[
-                    styles.categoryChip,
-                    isSelected
-                      ? styles.categoryChipActive
-                      : styles.categoryChipIdle,
-                  ]}
-                  onPress={() => handleSelectCategory(category)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: isSelected }}
-                  accessibilityLabel={category}
-                >
-                  <Text
-                    style={[
-                      styles.categoryText,
-                      isSelected && styles.categoryTextActive,
-                    ]}
-                  >
-                    {category}
-                  </Text>
-                </PressableScale>
-              );
-            })}
-          </View>
+          <Controller
+            control={control}
+            name="category"
+            rules={{
+              validate: (val) =>
+                Boolean(val) || "Choose a category for your spark.",
+            }}
+            render={({ field: { onChange, value } }) => (
+              <View style={styles.categoryWrap}>
+                {VALID_SPARK_CATEGORIES.map((category) => {
+                  const isSelected = value === category;
+                  return (
+                    <PressableScale
+                      key={category}
+                      scaleTo={0.95}
+                      disabled={isSaving}
+                      style={[
+                        styles.categoryChip,
+                        isSelected
+                          ? styles.categoryChipActive
+                          : styles.categoryChipIdle,
+                      ]}
+                      onPress={() => {
+                        if (isSaving) return;
+                        Haptics.selectionAsync();
+                        onChange(category);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: isSelected }}
+                      accessibilityLabel={category}
+                    >
+                      <Text
+                        style={[
+                          styles.categoryText,
+                          isSelected && styles.categoryTextActive,
+                        ]}
+                      >
+                        {category}
+                      </Text>
+                    </PressableScale>
+                  );
+                })}
+              </View>
+            )}
+          />
+          {errors.category?.message && (
+            <Text style={styles.errorText}>{errors.category.message}</Text>
+          )}
         </View>
 
         <View style={styles.fieldGroup}>
           <Text style={styles.label}>WHO CAN SEE THIS?</Text>
-          <View style={styles.visibilityRow}>
-            <PressableScale
-              scaleTo={0.97}
-              disabled={isSaving}
-              containerStyle={styles.visibilityWrap}
-              style={[
-                styles.visibilityButton,
-                selectedVisibility === "Personal"
-                  ? styles.visibilityActive
-                  : styles.visibilityIdle,
-              ]}
-              onPress={() => handleSelectVisibility("Personal")}
-              accessibilityRole="button"
-              accessibilityState={{ selected: selectedVisibility === "Personal" }}
-              accessibilityLabel="Personal"
-            >
-              <View pointerEvents="none">
-                <Svg width={18} height={18} viewBox="0 0 20 20">
-                  <Path
-                    d="M6.2 9.5 V6.3 C6.2 4.2 7.9 2.5 10 2.5 C12.1 2.5 13.8 4.2 13.8 6.3 V9.5"
-                    fill="none"
-                    stroke={colors["ink"]}
-                    strokeWidth={1.7}
-                    strokeLinecap="round"
-                  />
-                  <Rect
-                    x={4}
-                    y={9.5}
-                    width={12}
-                    height={8.3}
-                    rx={2.2}
-                    fill="none"
-                    stroke={colors["ink"]}
-                    strokeWidth={1.7}
-                  />
-                </Svg>
-              </View>
-              <Text style={styles.visibilityText}>Personal</Text>
-            </PressableScale>
+          <Controller
+            control={control}
+            name="visibility"
+            rules={{
+              validate: (val) =>
+                Boolean(val) || "Choose who can see this spark.",
+            }}
+            render={({ field: { onChange, value } }) => (
+              <View style={styles.visibilityRow}>
+                <PressableScale
+                  scaleTo={0.97}
+                  disabled={isSaving}
+                  containerStyle={styles.visibilityWrap}
+                  style={[
+                    styles.visibilityButton,
+                    value === "Personal"
+                      ? styles.visibilityActive
+                      : styles.visibilityIdle,
+                  ]}
+                  onPress={() => {
+                    if (isSaving) return;
+                    Haptics.selectionAsync();
+                    onChange("Personal");
+                  }}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: value === "Personal" }}
+                  accessibilityLabel="Personal"
+                >
+                  <View pointerEvents="none">
+                    <Svg width={18} height={18} viewBox="0 0 20 20">
+                      <Path
+                        d="M6.2 9.5 V6.3 C6.2 4.2 7.9 2.5 10 2.5 C12.1 2.5 13.8 4.2 13.8 6.3 V9.5"
+                        fill="none"
+                        stroke={colors["ink"]}
+                        strokeWidth={1.7}
+                        strokeLinecap="round"
+                      />
+                      <Rect
+                        x={4}
+                        y={9.5}
+                        width={12}
+                        height={8.3}
+                        rx={2.2}
+                        fill="none"
+                        stroke={colors["ink"]}
+                        strokeWidth={1.7}
+                      />
+                    </Svg>
+                  </View>
+                  <Text style={styles.visibilityText}>Personal</Text>
+                </PressableScale>
 
-            <PressableScale
-              scaleTo={0.97}
-              disabled={isSaving || !isConnected}
-              containerStyle={styles.visibilityWrap}
-              style={[
-                styles.visibilityButton,
-                selectedVisibility === "Shared"
-                  ? styles.visibilityActive
-                  : styles.visibilityIdle,
-                !isConnected && styles.disabled,
-              ]}
-              onPress={() => handleSelectVisibility("Shared")}
-              accessibilityRole="button"
-              accessibilityState={{
-                selected: selectedVisibility === "Shared",
-                disabled: !isConnected,
-              }}
-              accessibilityLabel="Shared"
-            >
-              <Profile2User size={18} color={colors["ink"]} />
-              <Text style={styles.visibilityText}>Shared</Text>
-            </PressableScale>
-          </View>
+                <PressableScale
+                  scaleTo={0.97}
+                  disabled={isSaving || !isConnected}
+                  containerStyle={styles.visibilityWrap}
+                  style={[
+                    styles.visibilityButton,
+                    value === "Shared"
+                      ? styles.visibilityActive
+                      : styles.visibilityIdle,
+                    !isConnected && styles.disabled,
+                  ]}
+                  onPress={() => {
+                    if (isSaving || !isConnected) return;
+                    Haptics.selectionAsync();
+                    onChange("Shared");
+                  }}
+                  accessibilityRole="button"
+                  accessibilityState={{
+                    selected: value === "Shared",
+                    disabled: !isConnected,
+                  }}
+                  accessibilityLabel="Shared"
+                >
+                  <Profile2User size={18} color={colors["ink"]} />
+                  <Text style={styles.visibilityText}>Shared</Text>
+                </PressableScale>
+              </View>
+            )}
+          />
+          {errors.visibility?.message && (
+            <Text style={styles.errorText}>{errors.visibility.message}</Text>
+          )}
           {!isConnected && (
             <Text style={styles.hintText}>
               Connect with your partner in Us to add shared ideas.

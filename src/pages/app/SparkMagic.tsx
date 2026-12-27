@@ -141,10 +141,7 @@ const SparkMagic = () => {
   const [kind, setKind] = useState<SparkMagicKind>("ideas");
   const [phase, setPhase] = useState<MagicViewPhase>("composer");
   const [activeStarter, setActiveStarter] = useState<string | null>(null);
-  const [selectedFilters, setSelectedFilters] = useState<string[]>([
-    "At home",
-    "Low-key",
-  ]);
+  const [selectedFilters, setSelectedFilters] = useState<string[]>([]);
   const [showMoreFilters, setShowMoreFilters] = useState(false);
   const [result, setResult] = useState<SparkMagicResult | null>(null);
   const [savedIndices, setSavedIndices] = useState<number[]>([]);
@@ -457,10 +454,9 @@ const SparkMagic = () => {
     nav.navigate("CardDecks", { mode });
   }, [mode, nav]);
 
-  // shortcut: Alongio Plus paywall opens in subscription phase
   const handleUnlockPlus = useCallback(() => {
-    showToast("info", "Alongio Plus subscription is coming next.");
-  }, [showToast]);
+    nav.navigate("AlongioPlusPaywall");
+  }, [nav]);
 
   useEffect(() => {
     if (route.params?.initialKind) {

@@ -46,4 +46,11 @@ export const env = {
       Number(process.env.GEMINI_DAILY_CAP ?? 300) || 300,
     ),
   },
+  plus: {
+    // Closed by default on Vercel unless explicitly enabled via PLUS_SANDBOX_ENABLED=true.
+    sandboxEnabled:
+      process.env.PLUS_SANDBOX_ENABLED !== undefined
+        ? process.env.PLUS_SANDBOX_ENABLED === "true"
+        : !Boolean(process.env.VERCEL),
+  },
 };

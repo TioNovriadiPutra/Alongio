@@ -19,6 +19,10 @@ import type {
   SparkSpaceTab,
   SparkVibe,
 } from "@src/interfaces/sparkInterface";
+import type {
+  PlusCurrencyCode,
+  PlusPlanPeriod,
+} from "@src/interfaces/plusInterface";
 import { UserMode } from "@src/interfaces/stateInterface";
 
 export type AuthStackParamList = {
@@ -213,6 +217,31 @@ export type AppStackParamList = {
   PrivacySettings: undefined;
   NotificationSettings: undefined;
   AboutAlongio: undefined;
+  AlongioPlusPaywall:
+    | {
+        initialPlan?: PlusPlanPeriod;
+        currency?: PlusCurrencyCode;
+      }
+    | undefined;
+  AlongioPlusWelcome:
+    | {
+        plan?: PlusPlanPeriod;
+        currency?: PlusCurrencyCode;
+      }
+    | undefined;
+  AlongioPlusManage:
+    | {
+        plan?: PlusPlanPeriod;
+        currency?: PlusCurrencyCode;
+      }
+    | undefined;
+  BillingInvoices: undefined;
+  BillingDetail: {
+    invoiceId: string;
+  };
+  BillingInvoicePreview: {
+    invoiceId: string;
+  };
   SharedPlans: undefined;
   InvitePartner: undefined;
   PartnerInvitation: undefined;
@@ -331,4 +360,24 @@ export type AccountSettingsRouteProp = RouteProp<
 export type AccountSettingsNavigationProp = NativeStackNavigationProp<
   AppStackParamList,
   "AccountSettings"
+>;
+export type AlongioPlusPaywallRouteProp = RouteProp<
+  AppStackParamList,
+  "AlongioPlusPaywall"
+>;
+export type AlongioPlusWelcomeRouteProp = RouteProp<
+  AppStackParamList,
+  "AlongioPlusWelcome"
+>;
+export type AlongioPlusManageRouteProp = RouteProp<
+  AppStackParamList,
+  "AlongioPlusManage"
+>;
+export type BillingDetailRouteProp = RouteProp<
+  AppStackParamList,
+  "BillingDetail"
+>;
+export type BillingInvoicePreviewRouteProp = RouteProp<
+  AppStackParamList,
+  "BillingInvoicePreview"
 >;

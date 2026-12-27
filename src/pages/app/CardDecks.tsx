@@ -5,21 +5,20 @@ import { useNavigation, useRoute } from "@react-navigation/native";
 import Svg, { Path, Rect } from "react-native-svg";
 import { Heart } from "iconsax-react-nativejs";
 import { PressableScale, ScreenHeader } from "@src/components/shared";
+import { useAlongioPlus } from "@src/controllers/plusController";
 import {
   SPARK_DECKS,
   SparkDeckDefinition,
 } from "@src/interfaces/sparkInterface";
-import { useToast } from "@src/stores/pageStore";
 import { colors } from "@src/styles/colors";
 import { AppNavigationProp, CardDecksRouteProp } from "@src/utils/navigation";
 import { getDeckCardCount } from "@src/utils/sparkPrompts";
 
 const CardDecks = () => {
-  const showToast = useToast((state) => state.showToast);
-
   const nav = useNavigation<AppNavigationProp>();
   const route = useRoute<CardDecksRouteProp>();
   const insets = useSafeAreaInsets();
+  const { isPlus } = useAlongioPlus();
 
   const mode = route.params?.mode ?? "shared";
 
@@ -37,16 +36,15 @@ const CardDecks = () => {
     nav.navigate("SparkArchive", { mode });
   }, [mode, nav]);
 
-  // shortcut: Alongio Plus paywall is unlocked in a later subscription phase
   const handleSelectDeck = useCallback(
     (deck: SparkDeckDefinition) => {
-      if (deck.tier === "plus") {
-        showToast("info", `${deck.name} is included in Alongio Plus.`);
+      if (deck.tier === "plus" && !isPlus) {
+        nav.navigate("AlongioPlusPaywall");
         return;
       }
       nav.navigate("LiveDrawMode", { deckId: deck.id, mode });
     },
-    [mode, nav, showToast],
+    [isPlus, mode, nav],
   );
 
   return (
@@ -149,71 +147,83 @@ const CardDecks = () => {
         </View>
 
         <View style={styles.deckList}>
-          {plusDecks.map((deck) => (
-            <PressableScale
-              key={deck.id}
-              scaleTo={0.98}
-              haptic
-              style={styles.plusCard}
-              onPress={() => handleSelectDeck(deck)}
-              accessibilityRole="button"
-              accessibilityLabel={`${deck.name}, ${deck.description}, Alongio Plus`}
-            >
-              <View style={styles.iconWell}>
-                {deck.icon === "heart" ? (
-                  <Heart size={20} color={colors["ink"]} variant="Bold" />
-                ) : deck.icon === "moon" ? (
-                  <View pointerEvents="none">
-                    <Svg width={20} height={20} viewBox="0 0 20 20">
-                      <Path
-                        d="M12.5 3.2 C8.5 3.6 5.5 7 5.5 11.1 C5.5 15.1 8.8 18 12.8 18 C14.6 18 16.2 17.3 17.4 16.2 C16.3 16.5 15.2 16.5 14 16.1 C10.9 15.1 9.3 11.7 10.3 8.5 C10.8 6.8 11.9 5.5 13.3 4.7 C13 4.1 12.8 3.6 12.5 3.2 Z"
-                        fill={colors["ink"]}
-                      />
-                    </Svg>
+          {plusDecks.map((deck) => {
+            const cardCount = getDeckCardCount(deck.id, mode);
+
+            return (
+              <PressableScale
+                key={deck.id}
+                scaleTo={0.98}
+                haptic
+                style={styles.plusCard}
+                onPress={() => handleSelectDeck(deck)}
+                accessibilityRole="button"
+                accessibilityLabel={`${deck.name}, ${deck.description}, ${isPlus ? `${cardCount} cards` : "Alongio Plus"}`}
+              >
+                <View style={styles.iconWell}>
+                  {deck.icon === "heart" ? (
+                    <Heart size={20} color={colors["ink"]} variant="Bold" />
+                  ) : deck.icon === "moon" ? (
+                    <View pointerEvents="none">
+                      <Svg width={20} height={20} viewBox="0 0 20 20">
+                        <Path
+                          d="M12.5 3.2 C8.5 3.6 5.5 7 5.5 11.1 C5.5 15.1 8.8 18 12.8 18 C14.6 18 16.2 17.3 17.4 16.2 C16.3 16.5 15.2 16.5 14 16.1 C10.9 15.1 9.3 11.7 10.3 8.5 C10.8 6.8 11.9 5.5 13.3 4.7 C13 4.1 12.8 3.6 12.5 3.2 Z"
+                          fill={colors["ink"]}
+                        />
+                      </Svg>
+                    </View>
+                  ) : (
+                    <View pointerEvents="none">
+                      <Svg width={20} height={20} viewBox="0 0 20 20">
+                        <Path
+                          d="M10 1.5 Q10.8 8.8 18.5 10 Q10.8 11.2 10 18.5 Q9.2 11.2 1.5 10 Q9.2 8.8 10 1.5 Z"
+                          fill={colors["ink"]}
+                        />
+                      </Svg>
+                    </View>
+                  )}
+                </View>
+
+                <View style={styles.deckCopy}>
+                  <Text style={styles.deckTitle}>{deck.name}</Text>
+                  <Text style={styles.deckDescMuted}>{deck.description}</Text>
+                </View>
+
+                {isPlus ? (
+                  <View style={styles.unlockedPill}>
+                    <Text style={styles.unlockedPillText}>
+                      {`${cardCount} cards`}
+                    </Text>
                   </View>
                 ) : (
-                  <View pointerEvents="none">
-                    <Svg width={20} height={20} viewBox="0 0 20 20">
-                      <Path
-                        d="M10 1.5 Q10.8 8.8 18.5 10 Q10.8 11.2 10 18.5 Q9.2 11.2 1.5 10 Q9.2 8.8 10 1.5 Z"
-                        fill={colors["ink"]}
-                      />
-                    </Svg>
+                  <View style={styles.plusPill}>
+                    <View pointerEvents="none">
+                      <Svg width={13} height={13} viewBox="0 0 20 20">
+                        <Path
+                          d="M6.2 9.5 V6.3 C6.2 4.2 7.9 2.5 10 2.5 C12.1 2.5 13.8 4.2 13.8 6.3 V9.5"
+                          fill="none"
+                          stroke={colors["yellow"]}
+                          strokeWidth={2}
+                          strokeLinecap="round"
+                        />
+                        <Rect
+                          x={4}
+                          y={9.5}
+                          width={12}
+                          height={8.3}
+                          rx={2.2}
+                          fill="none"
+                          stroke={colors["yellow"]}
+                          strokeWidth={2}
+                        />
+                      </Svg>
+                    </View>
+                    <Text style={styles.plusPillText}>Plus</Text>
                   </View>
                 )}
-              </View>
-
-              <View style={styles.deckCopy}>
-                <Text style={styles.deckTitle}>{deck.name}</Text>
-                <Text style={styles.deckDescMuted}>{deck.description}</Text>
-              </View>
-
-              <View style={styles.plusPill}>
-                <View pointerEvents="none">
-                  <Svg width={13} height={13} viewBox="0 0 20 20">
-                    <Path
-                      d="M6.2 9.5 V6.3 C6.2 4.2 7.9 2.5 10 2.5 C12.1 2.5 13.8 4.2 13.8 6.3 V9.5"
-                      fill="none"
-                      stroke={colors["yellow"]}
-                      strokeWidth={2}
-                      strokeLinecap="round"
-                    />
-                    <Rect
-                      x={4}
-                      y={9.5}
-                      width={12}
-                      height={8.3}
-                      rx={2.2}
-                      fill="none"
-                      stroke={colors["yellow"]}
-                      strokeWidth={2}
-                    />
-                  </Svg>
-                </View>
-                <Text style={styles.plusPillText}>Plus</Text>
-              </View>
-            </PressableScale>
-          ))}
+              </PressableScale>
+            );
+          })}
         </View>
       </ScrollView>
     </View>
@@ -348,5 +358,18 @@ const styles = StyleSheet.create({
     fontFamily: "DMBold",
     fontSize: 12,
     color: colors["cream"],
+  },
+  unlockedPill: {
+    height: 30,
+    paddingHorizontal: 12,
+    borderRadius: 15,
+    backgroundColor: colors["green"],
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  unlockedPillText: {
+    fontFamily: "DMBold",
+    fontSize: 12,
+    color: colors["ink"],
   },
 });

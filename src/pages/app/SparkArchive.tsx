@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import Svg, { Path } from "react-native-svg";
@@ -11,11 +11,11 @@ import {
 } from "@src/components/shared";
 import { SparksSkeleton, SparksStateCard } from "@src/components/custom";
 import { useCoupleSpace } from "@src/controllers/coupleController";
+import { useAlongioPlus } from "@src/controllers/plusController";
 import { useSparkArchive } from "@src/controllers/sparkController";
 import { getFirstName } from "@src/interfaces/coupleInterface";
 import { DailySparkRecord } from "@src/interfaces/sparkInterface";
 import { useAuthStore } from "@src/stores/authStore";
-import { useToast } from "@src/stores/pageStore";
 import { colors } from "@src/styles/colors";
 import {
   AppNavigationProp,
@@ -66,10 +66,10 @@ const formatShortPillDate = (dateKey: string): string => {
 
 const SparkArchive = () => {
   const [expandedDateKey, setExpandedDateKey] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
 
   const uid = useAuthStore((state) => state.user?.uid ?? null);
   const profile = useAuthStore((state) => state.profile);
-  const showToast = useToast((state) => state.showToast);
 
   const nav = useNavigation<AppNavigationProp>();
   const route = useRoute<SparkArchiveRouteProp>();
@@ -79,14 +79,27 @@ const SparkArchive = () => {
   const isShared = mode === "shared";
 
   const { partnerFirstName } = useCoupleSpace();
+  const { isPlus } = useAlongioPlus();
   const { records, isLoading, isRefetching, isError, refetch } =
     useSparkArchive(mode);
 
   const myName = getFirstName(profile?.username, "You");
 
+  const filteredRecords = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!isPlus || !q) return records;
+    return records.filter((rec) => {
+      if (rec.question.toLowerCase().includes(q)) return true;
+      if (rec.answerText?.toLowerCase().includes(q)) return true;
+      return Object.values(rec.answers).some((entry) =>
+        entry.text.toLowerCase().includes(q),
+      );
+    });
+  }, [isPlus, records, searchQuery]);
+
   const sections = useMemo(() => {
     const groups = new Map<string, DailySparkRecord[]>();
-    records.forEach((rec) => {
+    filteredRecords.forEach((rec) => {
       const header = formatMonthHeader(rec.dateKey);
       const list = groups.get(header) ?? [];
       list.push(rec);
@@ -96,7 +109,7 @@ const SparkArchive = () => {
       month,
       items,
     }));
-  }, [records]);
+  }, [filteredRecords]);
 
   const handleToggleExpand = useCallback((dateKey: string) => {
     setExpandedDateKey((prev) => (prev === dateKey ? null : dateKey));
@@ -106,10 +119,9 @@ const SparkArchive = () => {
     nav.navigate("DailySpark", { mode });
   }, [mode, nav]);
 
-  // shortcut: full archive search unlocks in Alongio Plus phase
   const handleOpenPlus = useCallback(() => {
-    showToast("info", "Full archive search is included in Alongio Plus.");
-  }, [showToast]);
+    nav.navigate("AlongioPlusPaywall");
+  }, [nav]);
 
   const handleRefresh = useCallback(() => {
     void refetch();
@@ -121,10 +133,27 @@ const SparkArchive = () => {
         title="Spark Archive"
         right={
           <View style={styles.rangePill}>
-            <Text style={styles.rangePillText}>Last 14d</Text>
+            <Text style={styles.rangePillText}>
+              {isPlus ? "All time" : "Last 14d"}
+            </Text>
           </View>
         }
       />
+
+      {isPlus && (
+        <View style={styles.searchWrap}>
+          <TextInput
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder="Search past sparks & answers..."
+            placeholderTextColor={colors["muted"]}
+            style={styles.searchInput}
+            returnKeyType="search"
+            clearButtonMode="while-editing"
+            accessibilityLabel="Search Spark Archive"
+          />
+        </View>
+      )}
 
       <PullToRefreshScrollView
         style={styles.scroll}
@@ -142,9 +171,15 @@ const SparkArchive = () => {
           <SparksStateCard variant="error" onPrimaryAction={handleRefresh} />
         ) : sections.length === 0 ? (
           <View style={styles.emptyCard}>
-            <Text style={styles.emptyTitle}>No past sparks yet</Text>
+            <Text style={styles.emptyTitle}>
+              {searchQuery.trim() ? "No matching sparks" : "No past sparks yet"}
+            </Text>
             <Text style={styles.emptySubtitle}>
-              Your answered Daily Sparks from the last 14 days will live here.
+              {searchQuery.trim()
+                ? "Try another word from a question or answer."
+                : isPlus
+                  ? "Every answered Daily Spark will be saved here forever."
+                  : "Your answered Daily Sparks from the last 14 days will live here."}
             </Text>
             <PressableScale
               scaleTo={0.97}
@@ -255,35 +290,37 @@ const SparkArchive = () => {
           ))
         )}
 
-        <PressableScale
-          scaleTo={0.98}
-          haptic
-          style={styles.plusBanner}
-          onPress={handleOpenPlus}
-          accessibilityRole="button"
-          accessibilityLabel="Keep every past spark forever with Alongio Plus"
-        >
-          <View style={styles.plusBannerCopy}>
-            <Text style={styles.plusBannerTitle}>
-              Keep every past spark forever
-            </Text>
-            <Text style={styles.plusBannerSub}>
-              Free shows last 14 days · Full search in Plus
-            </Text>
-          </View>
-
-          <View style={styles.plusPill}>
-            <View pointerEvents="none">
-              <Svg width={12} height={12} viewBox="0 0 18 18">
-                <Path
-                  d="M9 1 Q9.6 7.8 17 9 Q9.6 10.2 9 17 Q8.4 10.2 1 9 Q8.4 7.8 9 1 Z"
-                  fill={colors["yellow"]}
-                />
-              </Svg>
+        {!isPlus && (
+          <PressableScale
+            scaleTo={0.98}
+            haptic
+            style={styles.plusBanner}
+            onPress={handleOpenPlus}
+            accessibilityRole="button"
+            accessibilityLabel="Keep every past spark forever with Alongio Plus"
+          >
+            <View style={styles.plusBannerCopy}>
+              <Text style={styles.plusBannerTitle}>
+                Keep every past spark forever
+              </Text>
+              <Text style={styles.plusBannerSub}>
+                Free shows last 14 days · Full search in Plus
+              </Text>
             </View>
-            <Text style={styles.plusPillText}>Plus</Text>
-          </View>
-        </PressableScale>
+
+            <View style={styles.plusPill}>
+              <View pointerEvents="none">
+                <Svg width={12} height={12} viewBox="0 0 18 18">
+                  <Path
+                    d="M9 1 Q9.6 7.8 17 9 Q9.6 10.2 9 17 Q8.4 10.2 1 9 Q8.4 7.8 9 1 Z"
+                    fill={colors["yellow"]}
+                  />
+                </Svg>
+              </View>
+              <Text style={styles.plusPillText}>Plus</Text>
+            </View>
+          </PressableScale>
+        )}
       </PullToRefreshScrollView>
     </View>
   );
@@ -307,6 +344,21 @@ const styles = StyleSheet.create({
   rangePillText: {
     fontFamily: "DMBold",
     fontSize: 13,
+    color: colors["ink"],
+  },
+  searchWrap: {
+    paddingHorizontal: 20,
+    paddingBottom: 10,
+  },
+  searchInput: {
+    height: 48,
+    borderRadius: 16,
+    borderWidth: 1.3,
+    borderColor: colors["ink"],
+    backgroundColor: colors["cream"],
+    paddingHorizontal: 14,
+    fontFamily: "DMMedium",
+    fontSize: 14,
     color: colors["ink"],
   },
   scroll: {

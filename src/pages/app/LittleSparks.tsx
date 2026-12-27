@@ -25,10 +25,12 @@ import {
   SparksStateCard,
 } from "@src/components/custom";
 import { useCoupleSpace } from "@src/controllers/coupleController";
+import { useAlongioPlus } from "@src/controllers/plusController";
 import useSparkController, {
   useSparkItems,
   useTodayDailySpark,
 } from "@src/controllers/sparkController";
+import { FREE_SPARK_LIST_CAP } from "@src/interfaces/plusInterface";
 import {
   CreateSparkItemInput,
   formatSparkItemMeta,
@@ -41,6 +43,7 @@ import {
   STARTER_SPARK_IDEAS,
 } from "@src/interfaces/sparkInterface";
 import { useAuthStore } from "@src/stores/authStore";
+import { useToast } from "@src/stores/pageStore";
 import { colors } from "@src/styles/colors";
 import {
   AppNavigationProp,
@@ -68,10 +71,12 @@ const LittleSparks = () => {
   const [showCreateSheet, setShowCreateSheet] = useState(false);
 
   const uid = useAuthStore((state) => state.user?.uid ?? null);
+  const showToast = useToast((state) => state.showToast);
 
   const nav = useNavigation<AppNavigationProp>();
   const route = useRoute<LittleSparksRouteProp>();
   const insets = useSafeAreaInsets();
+  const { isPlus } = useAlongioPlus();
   const {
     isConnected,
     partnerFirstName,
@@ -103,9 +108,16 @@ const LittleSparks = () => {
   const isShared = activeSpace === "shared";
   const showCoupleGate = isShared && !isConnected;
 
+  const scopedItems = isShared ? sharedItems : personalItems;
+  const scopedActiveCount = useMemo(
+    () => scopedItems.filter((item) => item.status !== "done").length,
+    [scopedItems],
+  );
+  const isAtFreeCap = !isPlus && scopedActiveCount >= FREE_SPARK_LIST_CAP;
+
   const activeItems = useMemo(
-    () => (isShared ? sharedItems : personalItems).slice(0, PREVIEW_LIMIT),
-    [isShared, personalItems, sharedItems],
+    () => scopedItems.slice(0, PREVIEW_LIMIT),
+    [scopedItems],
   );
 
   const resolvedPrompt = useMemo(() => {
@@ -205,16 +217,43 @@ const LittleSparks = () => {
     }
   }, []);
 
+  const handleOpenCreateSheet = useCallback(() => {
+    if (isAtFreeCap) {
+      showToast(
+        "info",
+        `Free lists hold up to ${FREE_SPARK_LIST_CAP} active sparks. Unlock unlimited in Plus.`,
+      );
+      nav.navigate("AlongioPlusPaywall");
+      return;
+    }
+    setShowCreateSheet(true);
+  }, [isAtFreeCap, nav, showToast]);
+
   const handleAddStarterIdea = useCallback(
     (idea: { title: string; category: SparkItem["category"] }) => {
       if (isCreatingSparkItem) return;
+      if (isAtFreeCap) {
+        showToast(
+          "info",
+          `Free lists hold up to ${FREE_SPARK_LIST_CAP} active sparks. Unlock unlimited in Plus.`,
+        );
+        nav.navigate("AlongioPlusPaywall");
+        return;
+      }
       createSparkItemService({
         title: idea.title,
         category: idea.category,
         visibility: isShared ? "Shared" : "Personal",
       });
     },
-    [createSparkItemService, isCreatingSparkItem, isShared],
+    [
+      createSparkItemService,
+      isAtFreeCap,
+      isCreatingSparkItem,
+      isShared,
+      nav,
+      showToast,
+    ],
   );
 
   const handleOpenDailySpark = useCallback(() => {
@@ -301,7 +340,7 @@ const LittleSparks = () => {
             scaleTo={0.93}
             haptic
             style={styles.addButton}
-            onPress={() => setShowCreateSheet(true)}
+            onPress={handleOpenCreateSheet}
             accessibilityRole="button"
             accessibilityLabel="Add spark idea"
           >
@@ -576,9 +615,6 @@ const LittleSparks = () => {
 
       {showCreateSheet && (
         <SparkFormSheet
-          initialValues={{
-            visibility: isShared && isConnected ? "Shared" : "Personal",
-          }}
           isSaving={isCreatingSparkItem}
           onSubmit={handleCreateSparkFromSheet}
           onClose={() => setShowCreateSheet(false)}

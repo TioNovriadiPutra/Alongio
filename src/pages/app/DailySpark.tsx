@@ -15,6 +15,7 @@ import {
   useActiveCoupleInvite,
   useCoupleSpace,
 } from "@src/controllers/coupleController";
+import { useAlongioPlus } from "@src/controllers/plusController";
 import useSparkController, {
   usePendingCoupleSpark,
   useTodayDailySpark,
@@ -62,6 +63,7 @@ const DailySpark = () => {
   const isShared = mode === "shared";
 
   const { isConnected, partnerFirstName } = useCoupleSpace();
+  const { isPlus } = useAlongioPlus();
   const { activeInviteCode, invite } = useActiveCoupleInvite();
   const {
     todayKey,
@@ -358,6 +360,10 @@ const DailySpark = () => {
     setIsEditing(true);
   }, []);
 
+  const handleOpenPlus = useCallback(() => {
+    nav.navigate("AlongioPlusPaywall");
+  }, [nav]);
+
   const headerRight = useMemo(() => {
     if (viewState === "sealedInvite") return undefined;
     if (viewState === "reveal") {
@@ -441,10 +447,12 @@ const DailySpark = () => {
           partnerReactionOnMine={myAnswerEntry.reaction}
           myReactionOnPartner={partnerAnswerEntry?.reaction ?? null}
           aiReflection={dailySpark?.aiReflection ?? null}
+          isPlus={isPlus}
           playCelebration={justUnlocked}
           bottomInset={insets.bottom}
           onReact={handleReact}
           onEditPersonal={!isShared ? handleStartEdit : undefined}
+          onOpenPlus={handleOpenPlus}
           onKeepInDiary={handleKeepInDiary}
           onPlanFollowUp={handlePlanFollowUp}
         />

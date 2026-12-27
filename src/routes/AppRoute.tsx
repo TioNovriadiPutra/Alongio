@@ -15,6 +15,12 @@ import {
   AddDiaryEntry,
   AddPlan,
   AddRoutine,
+  AlongioPlusManage,
+  AlongioPlusPaywall,
+  AlongioPlusWelcome,
+  BillingDetail,
+  BillingInvoicePreview,
+  BillingInvoices,
   CardDecks,
   ConfirmPartner,
   DailySpark,
@@ -271,6 +277,24 @@ const AppRoute = () => {
         component={NotificationSettings}
       />
       <AppStack.Screen name="AboutAlongio" component={AboutAlongio} />
+      <AppStack.Screen
+        name="AlongioPlusPaywall"
+        component={AlongioPlusPaywall}
+      />
+      <AppStack.Screen
+        name="AlongioPlusWelcome"
+        component={AlongioPlusWelcome}
+      />
+      <AppStack.Screen
+        name="AlongioPlusManage"
+        component={AlongioPlusManage}
+      />
+      <AppStack.Screen name="BillingInvoices" component={BillingInvoices} />
+      <AppStack.Screen name="BillingDetail" component={BillingDetail} />
+      <AppStack.Screen
+        name="BillingInvoicePreview"
+        component={BillingInvoicePreview}
+      />
       <AppStack.Screen name="SharedPlans" component={SharedPlans} />
       <AppStack.Screen name="InvitePartner" component={InvitePartner} />
       <AppStack.Screen name="PartnerInvitation" component={PartnerInvitation} />

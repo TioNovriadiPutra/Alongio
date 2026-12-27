@@ -15,6 +15,8 @@ import {
 import { PressableScale } from "@src/components/shared";
 import { MeProfileAvatar, ModeSwitchedSheet } from "@src/components/custom";
 import { useCoupleSpace } from "@src/controllers/coupleController";
+import { useAlongioPlus } from "@src/controllers/plusController";
+import { PLUS_SPARK_STAR_PATH } from "@src/interfaces/plusInterface";
 import { UserMode } from "@src/interfaces/stateInterface";
 import { useAuthStore } from "@src/stores/authStore";
 import { colors } from "@src/styles/colors";
@@ -65,6 +67,7 @@ const Me = () => {
   const route = useRoute<MeRouteProp>();
   const insets = useSafeAreaInsets();
   const { isConnected, partnerFirstName } = useCoupleSpace();
+  const { isPlus, isSharedFromPartner } = useAlongioPlus();
 
   const displayName = profile?.username?.trim() || "You";
   const isPersonalMode = (profile?.mode ?? "personal") === "personal";
@@ -74,6 +77,11 @@ const Me = () => {
     : isConnected
       ? `Your space with ${partnerFirstName}`
       : "A shared space for two";
+  const plusDetail = isPlus
+    ? isSharedFromPartner
+      ? `Active · Shared with ${partnerFirstName}`
+      : "Active · One plan for two"
+    : "One plan for two · See plans & pricing";
 
   const handleOpenEditProfile = useCallback(() => {
     nav.navigate("EditProfile");
@@ -81,6 +89,18 @@ const Me = () => {
 
   const handleOpenExperienceMode = useCallback(() => {
     nav.navigate("ExperienceMode");
+  }, [nav]);
+
+  const handleOpenAlongioPlus = useCallback(() => {
+    if (isPlus) {
+      nav.navigate("AlongioPlusManage");
+      return;
+    }
+    nav.navigate("AlongioPlusPaywall");
+  }, [isPlus, nav]);
+
+  const handleOpenBilling = useCallback(() => {
+    nav.navigate("BillingInvoices");
   }, [nav]);
 
   const handleOpenSettingsItem = useCallback(
@@ -192,6 +212,71 @@ const Me = () => {
           </PressableScale>
 
           <Text style={styles.sectionTitle}>Settings</Text>
+
+          <PressableScale
+            scaleTo={0.98}
+            haptic
+            style={styles.plusRow}
+            onPress={handleOpenAlongioPlus}
+            accessibilityRole="button"
+            accessibilityLabel={`Alongio Plus, ${plusDetail}`}
+          >
+            <View style={styles.plusIconBadge}>
+              <View pointerEvents="none">
+                <Svg width={18} height={18} viewBox="0 0 24 24">
+                  <Path d={PLUS_SPARK_STAR_PATH} fill={colors["ink"]} />
+                </Svg>
+              </View>
+            </View>
+
+            <View style={styles.rowText}>
+              <Text style={styles.plusRowTitle}>Alongio Plus</Text>
+              <Text style={styles.plusRowDetail}>{plusDetail}</Text>
+            </View>
+
+            <ArrowRight2 size={18} color={colors["ink"]} />
+          </PressableScale>
+
+          <PressableScale
+            scaleTo={0.98}
+            haptic
+            style={styles.settingsRow}
+            onPress={handleOpenBilling}
+            accessibilityRole="button"
+            accessibilityLabel="Billing, Invoices, history and PDF receipts"
+          >
+            <View
+              style={[styles.iconBadge, { backgroundColor: colors["green"] }]}
+            >
+              <View pointerEvents="none">
+                <Svg width={17} height={18} viewBox="0 0 16 17">
+                  <Path
+                    d="M2.5 2.5 C2.5 1.9 3 1.5 3.5 1.5 H12.5 C13 1.5 13.5 1.9 13.5 2.5 V15.2 L11.4 13.8 L9.6 15.2 L8 13.8 L6.4 15.2 L4.6 13.8 L2.5 15.2 Z"
+                    fill="none"
+                    stroke={colors["ink"]}
+                    strokeWidth={1.6}
+                    strokeLinejoin="round"
+                  />
+                  <Path
+                    d="M5.2 5.5 H10.8 M5.2 8.7 H9.2"
+                    fill="none"
+                    stroke={colors["ink"]}
+                    strokeWidth={1.6}
+                    strokeLinecap="round"
+                  />
+                </Svg>
+              </View>
+            </View>
+
+            <View style={styles.rowText}>
+              <Text style={styles.rowTitle}>Billing</Text>
+              <Text style={styles.rowDetail}>
+                Invoices, history & PDF receipts
+              </Text>
+            </View>
+
+            <ArrowRight2 size={18} color={colors["ink"]} />
+          </PressableScale>
 
           {SETTINGS_ITEMS.map(({ key, title, detail, badgeColor, Icon }) => (
             <PressableScale
@@ -352,6 +437,41 @@ const styles = StyleSheet.create({
     lineHeight: 29,
     letterSpacing: -0.55,
     color: colors["ink"],
+  },
+  plusRow: {
+    minHeight: 64,
+    borderRadius: 18,
+    backgroundColor: colors["yellow"],
+    borderWidth: 1.3,
+    borderColor: colors["ink"],
+    paddingVertical: 12,
+    paddingLeft: 14,
+    paddingRight: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  plusIconBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: colors["cream"],
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  plusRowTitle: {
+    fontFamily: "SpaceBold",
+    fontSize: 15.5,
+    lineHeight: 20,
+    letterSpacing: -0.3,
+    color: colors["ink"],
+  },
+  plusRowDetail: {
+    fontFamily: "DMMedium",
+    fontSize: 12.5,
+    lineHeight: 16,
+    color: colors["ink"],
+    opacity: 0.8,
   },
   settingsRow: {
     minHeight: 64,

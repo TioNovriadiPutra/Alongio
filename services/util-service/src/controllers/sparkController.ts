@@ -457,10 +457,25 @@ const quotaDocRef = (uid: string, monthKey: string) =>
 const dailyGlobalDocRef = (dateKey: string) =>
   adminDb.collection(SYSTEM_USAGE_COLLECTION).doc(`daily_${dateKey}`);
 
+const isActivePlusRecord = (
+  record: Record<string, unknown> | undefined,
+  nowMs = Date.now(),
+): boolean => {
+  if (!record || record.isPlus !== true) return false;
+  if (
+    typeof record.plusExpiresAt === "number" &&
+    record.plusExpiresAt > 0 &&
+    record.plusExpiresAt <= nowMs
+  ) {
+    return false;
+  }
+  return true;
+};
+
 async function resolveMonthlyLimitForUser(uid: string): Promise<number> {
   const profileSnap = await adminDb.collection("profiles").doc(uid).get();
   const profile = profileSnap.exists ? profileSnap.data() : undefined;
-  if (profile?.isPlus === true) {
+  if (isActivePlusRecord(profile)) {
     return env.gemini.plusMonthlyLimit;
   }
   const coupleId =
@@ -474,7 +489,7 @@ async function resolveMonthlyLimitForUser(uid: string): Promise<number> {
     if (
       coupleData?.status === "active" &&
       memberUids.includes(uid) &&
-      coupleData?.isPlus === true
+      isActivePlusRecord(coupleData)
     ) {
       return env.gemini.plusMonthlyLimit;
     }

@@ -19,6 +19,10 @@ import {
   GrowthAchievement,
   isInviteExpired,
 } from "@src/interfaces/coupleInterface";
+import {
+  isSubscriptionActive,
+  parsePlusSubscription,
+} from "@src/interfaces/plusInterface";
 import type { TogetherGrowthMonthSummary } from "@src/interfaces/routineInterface";
 import { ResType } from "@src/interfaces/responseInterface";
 import { migratePendingCoupleSpark } from "@src/services/sparkService";
@@ -151,6 +155,11 @@ const mapCoupleDoc = (
 
   const status: CoupleSpaceStatus =
     data.status === "disconnected" ? "disconnected" : "active";
+  const plusSubscription = parsePlusSubscription(data.plusSubscription);
+  const isPlus =
+    status === "active" &&
+    data.isPlus === true &&
+    (plusSubscription ? isSubscriptionActive(plusSubscription) : true);
 
   return {
     id,
@@ -158,6 +167,8 @@ const mapCoupleDoc = (
     members,
     status,
     growth: parseGrowth(data.growth),
+    isPlus,
+    plusSubscription,
   };
 };
 

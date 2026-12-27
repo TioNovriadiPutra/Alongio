@@ -2,6 +2,7 @@ import express, { NextFunction, Request, Response } from "express";
 import cors from "cors";
 import helmet from "helmet";
 import mediaRoutes from "./routes/mediaRoutes";
+import plusRoutes from "./routes/plusRoutes";
 import sparkRoutes from "./routes/sparkRoutes";
 import { env } from "./config/env";
 
@@ -27,6 +28,7 @@ app.get("/health", (_req, res) => {
 });
 
 app.use("/api/media", mediaRoutes);
+app.use("/api/plus", plusRoutes);
 app.use("/api/sparks", sparkRoutes);
 
 app.use((_req: Request, res: Response) => {

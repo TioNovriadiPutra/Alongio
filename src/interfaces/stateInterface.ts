@@ -1,4 +1,5 @@
 import type { User } from "@react-native-firebase/auth";
+import type { PlusSubscription } from "@src/interfaces/plusInterface";
 
 export type LoadingStateType = {
   show: boolean;
@@ -50,6 +51,8 @@ export type UserProfile = {
   activeInviteCode: string | null;
   notifications: NotificationPreferences;
   personalizeSparks: boolean;
+  isPlus: boolean;
+  plusSubscription: PlusSubscription | null;
 };
 
 export type AuthStateType = {

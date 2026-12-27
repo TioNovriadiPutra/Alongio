@@ -1,3 +1,5 @@
+import type { PlusSubscription } from "@src/interfaces/plusInterface";
+
 export type CoupleInviteStatus = "pending" | "accepted" | "canceled";
 
 export type CoupleInvite = {
@@ -40,6 +42,8 @@ export type CoupleSpace = {
   members: Record<string, CoupleMember>;
   status: CoupleSpaceStatus;
   growth: CoupleGrowth;
+  isPlus: boolean;
+  plusSubscription: PlusSubscription | null;
 };
 
 export type CoupleCodeErrorKind = "invalid" | "expired" | "self" | "alreadyConnected";

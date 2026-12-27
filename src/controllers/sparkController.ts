@@ -4,6 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCoupleSpace } from "@src/controllers/coupleController";
 import { useTodayDailyMood } from "@src/controllers/diaryController";
 import { usePlannerTasks } from "@src/controllers/plannerController";
+import { useAlongioPlus } from "@src/controllers/plusController";
+import { PLUS_SPARK_MAGIC_LIMIT } from "@src/interfaces/plusInterface";
 import {
   calculateSparkStreak,
   CreateSparkItemInput,
@@ -82,10 +84,14 @@ export const sparkArchiveKey = (
   uid: string | null,
   coupleId: string | null,
   mode: SparkSpaceTab,
-) => ["sparkArchive", uid, coupleId, mode] as const;
+  isPlus = false,
+) => ["sparkArchive", uid, coupleId, mode, isPlus ? "plus" : "free"] as const;
 
-export const sparkMagicUsageKey = (uid: string | null, monthKey: string) =>
-  ["sparkMagicUsage", uid, monthKey] as const;
+export const sparkMagicUsageKey = (
+  uid: string | null,
+  monthKey: string,
+  isPlus = false,
+) => ["sparkMagicUsage", uid, monthKey, isPlus ? "plus" : "free"] as const;
 
 export const monthlyWrappedKey = (
   uid: string | null,
@@ -377,12 +383,13 @@ export function usePendingCoupleSpark(options?: { live?: boolean }) {
 export function useSparkArchive(mode: SparkSpaceTab) {
   const uid = useAuthStore((state) => state.user?.uid ?? null);
   const { coupleId, isConnected } = useCoupleSpace();
+  const { isPlus } = useAlongioPlus();
   const activeCoupleId = isConnected ? coupleId : null;
   const enabled = Boolean(uid) && (mode === "personal" || Boolean(activeCoupleId));
 
   const query = useQuery<DailySparkRecord[]>({
-    queryKey: sparkArchiveKey(uid, activeCoupleId, mode),
-    queryFn: () => getDailySparkArchive(mode, activeCoupleId, 14),
+    queryKey: sparkArchiveKey(uid, activeCoupleId, mode, isPlus),
+    queryFn: () => getDailySparkArchive(mode, activeCoupleId, isPlus ? null : 14),
     enabled,
     staleTime: 60_000,
     retry: false,
@@ -399,17 +406,22 @@ export function useSparkArchive(mode: SparkSpaceTab) {
 
 export function useSparkMagicUsage() {
   const uid = useAuthStore((state) => state.user?.uid ?? null);
+  const { isPlus } = useAlongioPlus();
   const monthKey = toUtcSparkMonthKey();
 
   const query = useQuery<SparkMagicUsage>({
-    queryKey: sparkMagicUsageKey(uid, monthKey),
+    queryKey: sparkMagicUsageKey(uid, monthKey, isPlus),
     queryFn: getSparkMagicUsage,
     enabled: Boolean(uid),
     staleTime: 60_000,
     retry: false,
   });
 
-  const usage = query.data ?? { monthKey, usedCount: 0, limit: 3 };
+  const usage = query.data ?? {
+    monthKey,
+    usedCount: 0,
+    limit: isPlus ? PLUS_SPARK_MAGIC_LIMIT : 3,
+  };
   const remaining = Math.max(0, usage.limit - usage.usedCount);
 
   return {
