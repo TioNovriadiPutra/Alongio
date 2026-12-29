@@ -32,6 +32,7 @@ export { default as AccountSettings } from "./AccountSettings";
 export { default as AccountPassword } from "./AccountPassword";
 export { default as PrivacySettings } from "./PrivacySettings";
 export { default as NotificationSettings } from "./NotificationSettings";
+export { default as LittleUpdates } from "./LittleUpdates";
 export { default as AboutAlongio } from "./AboutAlongio";
 export { default as AlongioPlusPaywall } from "./AlongioPlusPaywall";
 export { default as AlongioPlusWelcome } from "./AlongioPlusWelcome";

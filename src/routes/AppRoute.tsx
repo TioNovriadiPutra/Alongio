@@ -37,6 +37,7 @@ import {
   Home,
   InvitePartner,
   LittleSparks,
+  LittleUpdates,
   LiveDrawMode,
   Me,
   MonthlyWrapped,
@@ -276,6 +277,7 @@ const AppRoute = () => {
         name="NotificationSettings"
         component={NotificationSettings}
       />
+      <AppStack.Screen name="LittleUpdates" component={LittleUpdates} />
       <AppStack.Screen name="AboutAlongio" component={AboutAlongio} />
       <AppStack.Screen
         name="AlongioPlusPaywall"

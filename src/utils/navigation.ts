@@ -23,6 +23,7 @@ import type {
   PlusCurrencyCode,
   PlusPlanPeriod,
 } from "@src/interfaces/plusInterface";
+import type { LittleUpdateStateVariant } from "@src/interfaces/littleUpdateInterface";
 import { UserMode } from "@src/interfaces/stateInterface";
 
 export type AuthStackParamList = {
@@ -216,6 +217,11 @@ export type AppStackParamList = {
   AccountPassword: undefined;
   PrivacySettings: undefined;
   NotificationSettings: undefined;
+  LittleUpdates:
+    | {
+        initialState?: LittleUpdateStateVariant;
+      }
+    | undefined;
   AboutAlongio: undefined;
   AlongioPlusPaywall:
     | {
@@ -380,4 +386,8 @@ export type BillingDetailRouteProp = RouteProp<
 export type BillingInvoicePreviewRouteProp = RouteProp<
   AppStackParamList,
   "BillingInvoicePreview"
+>;
+export type LittleUpdatesRouteProp = RouteProp<
+  AppStackParamList,
+  "LittleUpdates"
 >;

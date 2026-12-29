@@ -38,6 +38,8 @@ const REFRESH_START_FALLBACK_MS = 500;
 type Props = Omit<ScrollViewProps, "refreshControl" | "onScroll"> & {
   refreshing: boolean;
   onRefresh: () => void;
+  onEndReached?: () => void;
+  onEndReachedThreshold?: number;
   progressViewOffset?: number;
   indicatorColor?: string;
   enabled?: boolean;
@@ -48,6 +50,8 @@ const PullToRefreshScrollView = ({
   style,
   refreshing,
   onRefresh,
+  onEndReached,
+  onEndReachedThreshold = 120,
   progressViewOffset = 0,
   indicatorColor = colors["ink"],
   enabled = true,
@@ -58,11 +62,13 @@ const PullToRefreshScrollView = ({
 
   const reducedMotion = useReducedMotion();
   const onRefreshRef = useRef(onRefresh);
+  const onEndReachedRef = useRef(onEndReached);
   const refreshingRef = useRef(refreshing);
   const sawRefreshingTrueRef = useRef(false);
   const fallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   onRefreshRef.current = onRefresh;
+  onEndReachedRef.current = onEndReached;
   refreshingRef.current = refreshing;
 
   const scrollY = useSharedValue(0);
@@ -72,11 +78,25 @@ const PullToRefreshScrollView = ({
   const isRefreshingSV = useSharedValue(false);
   const enabledSV = useSharedValue(enabled);
   const reducedMotionSV = useSharedValue(Boolean(reducedMotion));
+  const hasEndReachedSV = useSharedValue(Boolean(onEndReached));
+  const endReachedThresholdSV = useSharedValue(onEndReachedThreshold);
+  const endReachedLatchedSV = useSharedValue(false);
 
   useEffect(() => {
     enabledSV.value = enabled;
     reducedMotionSV.value = Boolean(reducedMotion);
-  }, [enabled, enabledSV, reducedMotion, reducedMotionSV]);
+    hasEndReachedSV.value = Boolean(onEndReached);
+    endReachedThresholdSV.value = onEndReachedThreshold;
+  }, [
+    enabled,
+    enabledSV,
+    endReachedThresholdSV,
+    hasEndReachedSV,
+    onEndReached,
+    onEndReachedThreshold,
+    reducedMotion,
+    reducedMotionSV,
+  ]);
 
   const clearFallbackTimer = useCallback(() => {
     if (fallbackTimerRef.current) {
@@ -116,9 +136,26 @@ const PullToRefreshScrollView = ({
     }, REFRESH_START_FALLBACK_MS);
   }, [clearFallbackTimer, hideIndicator]);
 
+  const triggerEndReached = useCallback(() => {
+    onEndReachedRef.current?.();
+  }, []);
+
   const handleScroll = useAnimatedScrollHandler({
     onScroll: (event) => {
-      scrollY.value = event.contentOffset.y;
+      const y = event.contentOffset.y;
+      scrollY.value = y;
+
+      if (!hasEndReachedSV.value) return;
+      const distanceFromEnd =
+        event.contentSize.height - (y + event.layoutMeasurement.height);
+      const nearBottom = y > 0 && distanceFromEnd <= endReachedThresholdSV.value;
+
+      if (nearBottom && !endReachedLatchedSV.value) {
+        endReachedLatchedSV.value = true;
+        scheduleOnRN(triggerEndReached);
+      } else if (!nearBottom && endReachedLatchedSV.value) {
+        endReachedLatchedSV.value = false;
+      }
     },
   });
 

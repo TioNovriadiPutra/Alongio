@@ -25,6 +25,10 @@ import {
 } from "@src/interfaces/plusInterface";
 import type { TogetherGrowthMonthSummary } from "@src/interfaces/routineInterface";
 import { ResType } from "@src/interfaces/responseInterface";
+import {
+  emitPartnerLittleUpdate,
+  emitSelfLittleUpdate,
+} from "@src/services/littleUpdateService";
 import { migratePendingCoupleSpark } from "@src/services/sparkService";
 import { firebaseAuth, firebaseDb } from "@src/utils/firebase";
 import { mapError, successResponse } from "@src/utils/serviceHelper";
@@ -560,6 +564,23 @@ export async function acceptCoupleInvite(
 
     await migratePendingCoupleSpark(result.coupleId);
 
+    void emitSelfLittleUpdate({
+      category: "partner",
+      title: "You’re connected",
+      body: "Your shared space is ready.",
+      targetKind: "coupleSpace",
+      targetCoupleId: result.coupleId,
+      preferenceKey: "partnerUpdates",
+    });
+    void emitPartnerLittleUpdate(result.coupleId, (actor) => ({
+      category: "partner",
+      title: "Invitation accepted",
+      body: `${actor} accepted your invitation to connect.`,
+      targetKind: "coupleSpace",
+      targetVisibility: "Shared",
+      targetCoupleId: result.coupleId,
+    }));
+
     return successResponse("You’re connected!", result);
   } catch (error) {
     if (error instanceof CoupleLookupError) throw error;
@@ -746,6 +767,27 @@ export async function awardPerfectMonth(
         earned.monthKey,
         `Level ${earned.levelBefore} -> ${earned.levelEarned}`,
       );
+    }
+
+    if (earned) {
+      const levelTitle = `You reached Level ${earned.levelEarned}`;
+      const levelBody = "A little milestone you earned together.";
+      void emitSelfLittleUpdate({
+        category: "growth",
+        title: levelTitle,
+        body: levelBody,
+        targetKind: "togetherGrowth",
+        targetCoupleId: coupleId,
+        preferenceKey: "togetherGrowth",
+      });
+      void emitPartnerLittleUpdate(coupleId, () => ({
+        category: "growth",
+        title: levelTitle,
+        body: levelBody,
+        targetKind: "togetherGrowth",
+        targetVisibility: "Shared",
+        targetCoupleId: coupleId,
+      }));
     }
 
     return earned;

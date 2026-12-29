@@ -23,6 +23,7 @@ import {
   UpdateTaskInput,
 } from "@src/interfaces/plannerInterface";
 import { ResType } from "@src/interfaces/responseInterface";
+import { emitPartnerLittleUpdate } from "@src/services/littleUpdateService";
 import { firebaseAuth, firebaseDb } from "@src/utils/firebase";
 import { mapError, successResponse } from "@src/utils/serviceHelper";
 
@@ -355,6 +356,17 @@ export async function createTask(
       updatedAt: now,
     };
 
+    if (input.visibility === "Shared" && coupleId) {
+      void emitPartnerLittleUpdate(coupleId, (actor) => ({
+        category: "task",
+        title,
+        body: `${actor} added a shared task.`,
+        targetKind: "task",
+        targetId: docRef.id,
+        targetVisibility: "Shared",
+      }));
+    }
+
     return successResponse("Task created.", created);
   } catch (error) {
     if (__DEV__) {
@@ -435,6 +447,21 @@ export async function updateTask(
         `[plannerService] updateTask (${sourceVisibility} -> ${data.visibility}) ok:`,
         id,
       );
+    }
+
+    if (data.visibility === "Shared" && coupleId) {
+      void emitPartnerLittleUpdate(coupleId, (actor) => ({
+        category: "task",
+        title:
+          sourceVisibility === "Personal" ? title : "Shared task updated",
+        body:
+          sourceVisibility === "Personal"
+            ? `${actor} shared a task with you.`
+            : `${actor} updated ${title}.`,
+        targetKind: "task",
+        targetId: id,
+        targetVisibility: "Shared",
+      }));
     }
 
     return successResponse("Task updated.");

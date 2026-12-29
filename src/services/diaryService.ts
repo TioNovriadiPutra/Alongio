@@ -26,6 +26,7 @@ import {
   VALID_DIARY_MOODS,
 } from "@src/interfaces/diaryInterface";
 import { ResType } from "@src/interfaces/responseInterface";
+import { emitPartnerLittleUpdate } from "@src/services/littleUpdateService";
 import { firebaseAuth, firebaseDb } from "@src/utils/firebase";
 import { mapError, successResponse } from "@src/utils/serviceHelper";
 
@@ -500,6 +501,17 @@ export async function createDiaryEntry(
       updatedAt: now,
     };
 
+    if (input.visibility === "Shared" && coupleId) {
+      void emitPartnerLittleUpdate(coupleId, (actor) => ({
+        category: "diary",
+        title: "New shared diary entry",
+        body: `${actor} added an entry to your shared diary.`,
+        targetKind: "diary",
+        targetId: docRef.id,
+        targetVisibility: "Shared",
+      }));
+    }
+
     return successResponse(
       input.visibility === "Shared"
         ? "Entry saved to your shared diary."
@@ -620,6 +632,21 @@ export async function updateDiaryEntry(
         `[diaryService] updateDiaryEntry (${sourceVisibility} -> ${data.visibility}) ok:`,
         id,
       );
+    }
+
+    if (
+      sourceVisibility === "Personal" &&
+      data.visibility === "Shared" &&
+      coupleId
+    ) {
+      void emitPartnerLittleUpdate(coupleId, (actor) => ({
+        category: "diary",
+        title: `A memory from ${actor}`,
+        body: "A new memory is in your shared diary.",
+        targetKind: "diary",
+        targetId: id,
+        targetVisibility: "Shared",
+      }));
     }
 
     return successResponse(

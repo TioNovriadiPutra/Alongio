@@ -31,6 +31,7 @@ import {
   VALID_REPEAT_MODES,
 } from "@src/interfaces/routineInterface";
 import { toDateKey } from "@src/interfaces/plannerInterface";
+import { emitPartnerLittleUpdate } from "@src/services/littleUpdateService";
 import { firebaseAuth, firebaseDb } from "@src/utils/firebase";
 import { mapError, successResponse } from "@src/utils/serviceHelper";
 
@@ -775,6 +776,17 @@ export async function checkInRoutine(
         "complete:",
         result.completed,
       );
+    }
+
+    if (completed && coupleId) {
+      void emitPartnerLittleUpdate(coupleId, (actor) => ({
+        category: "routine",
+        title: `${actor} checked in`,
+        body: "Your partner checked in on a shared routine.",
+        targetKind: "routine",
+        targetId: routineId,
+        targetVisibility: "Shared",
+      }));
     }
 
     return successResponse(

@@ -17,6 +17,7 @@ import {
   UserMode,
 } from "@src/interfaces/stateInterface";
 import { deleteDiaryPhotoInBackground } from "@src/services/diaryService";
+import { emitSelfLittleUpdate } from "@src/services/littleUpdateService";
 import { firebaseAuth, firebaseDb } from "@src/utils/firebase";
 import {
   mapChangePasswordError,
@@ -250,6 +251,13 @@ export async function changeAccountPassword(
     );
     await reauthenticateWithCredential(user, credential);
     await updatePassword(user, body.newPassword);
+
+    void emitSelfLittleUpdate({
+      category: "security",
+      title: "Password updated",
+      body: "Your Alongio password was changed.",
+      targetKind: "account",
+    });
 
     return successResponse("Your new password is ready to use.");
   } catch (error) {
