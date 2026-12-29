@@ -23,6 +23,7 @@ import {
   PLUS_SPARK_MAGIC_LIMIT,
 } from "@src/interfaces/plusInterface";
 import { ResType } from "@src/interfaces/responseInterface";
+import { emitPartnerLittleUpdate } from "@src/services/littleUpdateService";
 import {
   CreateSparkItemInput,
   DailySparkAnswer,
@@ -713,6 +714,19 @@ export async function submitDailySparkAnswer(
       });
     }
 
+    void emitPartnerLittleUpdate(coupleId, (actor) => ({
+      category: "spark",
+      title: isRevealed
+        ? "Today’s spark is unlocked"
+        : `${actor} answered today’s spark`,
+      body: isRevealed
+        ? "Both answers are ready to read together."
+        : "Add your answer to unlock both cards.",
+      targetKind: "dailySpark",
+      targetId: body.dateKey,
+      targetVisibility: "Shared",
+    }));
+
     return successResponse(
       isRevealed ? "Unlocked today’s spark!" : "Answer sealed!",
       { isRevealed },
@@ -936,6 +950,17 @@ export async function createSparkItem(
         visibility: body.visibility,
         optionsCount: options.length,
       });
+    }
+
+    if (body.visibility === "Shared" && coupleId) {
+      void emitPartnerLittleUpdate(coupleId, (actor) => ({
+        category: "spark",
+        title: "New shared spark idea",
+        body: `${actor} added ${title}.`,
+        targetKind: "sparkList",
+        targetId: docRef.id,
+        targetVisibility: "Shared",
+      }));
     }
 
     return successResponse("Spark saved!", {

@@ -11,10 +11,15 @@ import { motion } from "@src/styles/motion";
 
 type Props = Pick<
   PressableProps,
-  "accessibilityRole" | "accessibilityLabel" | "accessibilityState" | "disabled"
+  | "accessibilityRole"
+  | "accessibilityLabel"
+  | "accessibilityHint"
+  | "accessibilityState"
+  | "disabled"
 > & {
   children: ReactNode;
   onPress?: () => void;
+  onLongPress?: () => void;
   style?: StyleProp<ViewStyle>;
   containerStyle?: StyleProp<ViewStyle>;
   scaleTo?: number;
@@ -24,12 +29,14 @@ type Props = Pick<
 const PressableScale = ({
   children,
   onPress,
+  onLongPress,
   style,
   containerStyle,
   scaleTo = 0.97,
   haptic = false,
   accessibilityRole,
   accessibilityLabel,
+  accessibilityHint,
   accessibilityState,
   disabled = false,
 }: Props) => {
@@ -44,10 +51,12 @@ const PressableScale = ({
   return (
     <Pressable
       onPress={onPress}
+      onLongPress={onLongPress}
       disabled={disabled}
       style={containerStyle}
       accessibilityRole={accessibilityRole}
       accessibilityLabel={accessibilityLabel}
+      accessibilityHint={accessibilityHint}
       accessibilityState={accessibilityState}
       onPressIn={() => {
         if (disabled) return;

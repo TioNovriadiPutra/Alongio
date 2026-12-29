@@ -165,9 +165,8 @@ const Home = () => {
     : "Life is\nbetter in two.";
   const heroButtonLabel = isPersonalMode ? "My space" : "Our space";
 
-  // shortcut: opens NotificationSettings until Little Updates inbox screen is built
   const handleOpenNotifications = useCallback(() => {
-    nav.navigate("NotificationSettings");
+    nav.navigate("LittleUpdates");
   }, [nav]);
 
   const handleOpenSpace = useCallback(() => {
