@@ -49,6 +49,12 @@
       "@react-native-firebase/app",
       "@react-native-firebase/auth"
     ],
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/da01dbc8-126a-4769-930a-33936279ab30"
+    },
     "extra": {
       "eas": {
         "projectId": "da01dbc8-126a-4769-930a-33936279ab30"
