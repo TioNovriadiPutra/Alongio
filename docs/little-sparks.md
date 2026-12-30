@@ -43,7 +43,7 @@ A shared ritual space designed to keep relationships playful, warm, and emotiona
 - **Zero private-data leakage in Couple Mode:** In Couple Mode, context matching and AI prompts may only use:
   1. Explicitly **Shared** data (`Shared` tasks, `Shared` routines / Together Growth, `Shared` Heart Diary entries, and shared Couple Spark history).
   2. Anonymous high-level tone hints (e.g., selecting a calm/cozy theme) **without ever revealing or referencing** a partner's private mood or private diary text.
-- **Transparent Opt-In Control:** Users can toggle *"Personalize Sparks using my mood & planner"* in Profile & Settings at any time.
+- **Transparent Opt-In Control:** Users can toggle *"Personalize & improve AI"* (`personalizeSparks`) in Profile & Settings → Privacy at any time.
 
 ---
 

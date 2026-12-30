@@ -230,7 +230,7 @@ export const buildBillingInvoicePdfHtml = (
         <span class="alex-dot"></span>
         <strong>Thank you for making little moments together.</strong>
       </div>
-      <span style="color:${colors["muted"]}">alongio.app · Page 1 of 1</span>
+      <span style="color:${colors["muted"]}">alongio.id · Page 1 of 1</span>
     </div>
   </div>
 </body>
