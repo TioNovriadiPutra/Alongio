@@ -6,8 +6,11 @@ import Svg, { Path } from "react-native-svg";
 import {
   ArrowRight2,
   Code1,
+  DocumentText,
+  Global,
   InfoCircle,
   ShieldTick,
+  Sms,
 } from "iconsax-react-nativejs";
 import { PressableScale, ScreenHeader } from "@src/components/shared";
 import { MeProfileAvatar } from "@src/components/custom";
@@ -15,7 +18,10 @@ import { useToast } from "@src/stores/pageStore";
 import { colors } from "@src/styles/colors";
 import { AppNavigationProp } from "@src/utils/navigation";
 
+const WEBSITE_URL = "https://alongio.id";
 const GITHUB_URL = "https://github.com/TioNovriadiPutra";
+const TERMS_URL = "https://alongio.id/terms";
+const SUPPORT_MAILTO = "mailto:support@alongio.id";
 
 const AboutAlongio = () => {
   const showToast = useToast((state) => state.showToast);
@@ -23,13 +29,16 @@ const AboutAlongio = () => {
   const nav = useNavigation<AppNavigationProp>();
   const insets = useSafeAreaInsets();
 
-  const handleOpenGitHub = useCallback(async () => {
-    try {
-      await Linking.openURL(GITHUB_URL);
-    } catch {
-      showToast("failed", "Couldn't open link right now.");
-    }
-  }, [showToast]);
+  const handleOpenExternalLink = useCallback(
+    async (url: string) => {
+      try {
+        await Linking.openURL(url);
+      } catch {
+        showToast("failed", "Couldn't open link right now.");
+      }
+    },
+    [showToast],
+  );
 
   const handleOpenPrivacy = useCallback(() => {
     nav.navigate("PrivacySettings");
@@ -80,7 +89,7 @@ const AboutAlongio = () => {
 
           <Text style={styles.founderEyebrow}>CRAFTED BY</Text>
           <Text style={styles.founderName}>Tio Novriadi Putra</Text>
-          <Text style={styles.founderRole}>Founder & Mobile Developer</Text>
+          <Text style={styles.founderRole}>Founder & Frontend Engineer</Text>
           <Text style={styles.founderNote}>
             Designed and built independently with care—so everyday routines feel
             softer and calmer.
@@ -109,7 +118,29 @@ const AboutAlongio = () => {
             scaleTo={0.98}
             haptic
             style={styles.linkRow}
-            onPress={handleOpenGitHub}
+            onPress={() => void handleOpenExternalLink(WEBSITE_URL)}
+            accessibilityRole="link"
+            accessibilityLabel="Website, alongio.id"
+          >
+            <View
+              style={[styles.iconBadge, { backgroundColor: colors["pink"] }]}
+            >
+              <Global size={20} color={colors["ink"]} />
+            </View>
+
+            <View style={styles.rowText}>
+              <Text style={styles.rowTitle}>Website</Text>
+              <Text style={styles.rowDetail}>alongio.id</Text>
+            </View>
+
+            <ArrowRight2 size={18} color={colors["ink"]} />
+          </PressableScale>
+
+          <PressableScale
+            scaleTo={0.98}
+            haptic
+            style={styles.linkRow}
+            onPress={() => void handleOpenExternalLink(GITHUB_URL)}
             accessibilityRole="link"
             accessibilityLabel="GitHub, github.com/TioNovriadiPutra"
           >
@@ -122,6 +153,28 @@ const AboutAlongio = () => {
             <View style={styles.rowText}>
               <Text style={styles.rowTitle}>GitHub</Text>
               <Text style={styles.rowDetail}>github.com/TioNovriadiPutra</Text>
+            </View>
+
+            <ArrowRight2 size={18} color={colors["ink"]} />
+          </PressableScale>
+
+          <PressableScale
+            scaleTo={0.98}
+            haptic
+            style={styles.linkRow}
+            onPress={() => void handleOpenExternalLink(TERMS_URL)}
+            accessibilityRole="link"
+            accessibilityLabel="Terms of Service, alongio.id/terms"
+          >
+            <View
+              style={[styles.iconBadge, { backgroundColor: colors["lavender"] }]}
+            >
+              <DocumentText size={20} color={colors["ink"]} />
+            </View>
+
+            <View style={styles.rowText}>
+              <Text style={styles.rowTitle}>Terms of Service</Text>
+              <Text style={styles.rowDetail}>alongio.id/terms</Text>
             </View>
 
             <ArrowRight2 size={18} color={colors["ink"]} />
@@ -146,6 +199,28 @@ const AboutAlongio = () => {
               <Text style={styles.rowDetail}>
                 How Alongio keeps your space private
               </Text>
+            </View>
+
+            <ArrowRight2 size={18} color={colors["ink"]} />
+          </PressableScale>
+
+          <PressableScale
+            scaleTo={0.98}
+            haptic
+            style={styles.linkRow}
+            onPress={() => void handleOpenExternalLink(SUPPORT_MAILTO)}
+            accessibilityRole="link"
+            accessibilityLabel="Support, support@alongio.id"
+          >
+            <View
+              style={[styles.iconBadge, { backgroundColor: colors["green"] }]}
+            >
+              <Sms size={20} color={colors["ink"]} />
+            </View>
+
+            <View style={styles.rowText}>
+              <Text style={styles.rowTitle}>Support</Text>
+              <Text style={styles.rowDetail}>support@alongio.id</Text>
             </View>
 
             <ArrowRight2 size={18} color={colors["ink"]} />

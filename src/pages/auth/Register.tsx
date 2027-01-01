@@ -29,6 +29,7 @@ import { RegisterInput } from "@src/interfaces/authInterface";
 import { useLoading, useToast } from "@src/stores/pageStore";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const TERMS_OF_SERVICE_URL = "https://alongio.id/terms";
 const PRIVACY_POLICY_URL = "https://alongio.id/privacy";
 
 type RegisterFormValues = RegisterInput & {
@@ -55,13 +56,16 @@ const Register = () => {
   });
   const { registerService } = useAuthController();
 
-  const handleOpenPrivacyPolicy = useCallback(async () => {
-    try {
-      await Linking.openURL(PRIVACY_POLICY_URL);
-    } catch {
-      showToast("failed", "Couldn't open link right now.");
-    }
-  }, [showToast]);
+  const handleOpenExternalLink = useCallback(
+    async (url: string) => {
+      try {
+        await Linking.openURL(url);
+      } catch {
+        showToast("failed", "Couldn't open link right now.");
+      }
+    },
+    [showToast],
+  );
 
   const onSubmit = ({
     email,
@@ -182,7 +186,7 @@ const Register = () => {
             name="acknowledge_privacy"
             rules={{
               validate: (val) =>
-                val || "Please acknowledge the Privacy Policy to continue.",
+                val || "Please agree to the Terms & Privacy Policy to continue.",
             }}
             render={({ field: { value, onChange }, fieldState: { error } }) => (
               <View style={styles.privacySection}>
@@ -194,7 +198,7 @@ const Register = () => {
                     onPress={() => onChange(!value)}
                     style={styles.checkboxHitArea}
                     accessibilityRole="checkbox"
-                    accessibilityLabel="I acknowledge the Privacy Policy"
+                    accessibilityLabel="I agree to the Terms and Privacy Policy"
                     accessibilityState={{ checked: value }}
                   >
                     <View
@@ -228,10 +232,22 @@ const Register = () => {
                         if (!loadingState) onChange(!value);
                       }}
                     >
-                      I acknowledge the{" "}
+                      I agree to the{" "}
                       <Text
                         style={styles.privacyLink}
-                        onPress={handleOpenPrivacyPolicy}
+                        onPress={() =>
+                          void handleOpenExternalLink(TERMS_OF_SERVICE_URL)
+                        }
+                        accessibilityRole="link"
+                      >
+                        Terms
+                      </Text>
+                      {" & "}
+                      <Text
+                        style={styles.privacyLink}
+                        onPress={() =>
+                          void handleOpenExternalLink(PRIVACY_POLICY_URL)
+                        }
                         accessibilityRole="link"
                       >
                         Privacy Policy

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { Linking, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import Svg, { Path } from "react-native-svg";
@@ -8,11 +8,14 @@ import { PressableScale, ScreenHeader } from "@src/components/shared";
 import { DiscardChangesSheet, ModeSwitchedSheet } from "@src/components/custom";
 import useProfileController from "@src/controllers/profileController";
 import { useAuthStore } from "@src/stores/authStore";
+import { useToast } from "@src/stores/pageStore";
 import { colors } from "@src/styles/colors";
 import {
   AccountSettingsNavigationProp,
   AccountSettingsRouteProp,
 } from "@src/utils/navigation";
+
+const DELETE_ACCOUNT_URL = "https://alongio.id/delete-account";
 
 type ActiveSheet = "logout" | "delete" | "passwordUpdated" | null;
 
@@ -21,6 +24,7 @@ const AccountSettings = () => {
 
   const user = useAuthStore((state) => state.user);
   const profile = useAuthStore((state) => state.profile);
+  const showToast = useToast((state) => state.showToast);
 
   const nav = useNavigation<AccountSettingsNavigationProp>();
   const route = useRoute<AccountSettingsRouteProp>();
@@ -49,6 +53,14 @@ const AccountSettings = () => {
   const handleConfirmLogout = useCallback(() => {
     logoutService();
   }, [logoutService]);
+
+  const handleOpenDeletionGuide = useCallback(async () => {
+    try {
+      await Linking.openURL(DELETE_ACCOUNT_URL);
+    } catch {
+      showToast("failed", "Couldn't open link right now.");
+    }
+  }, [showToast]);
 
   useEffect(() => {
     if (!route.params?.passwordUpdated) return;
@@ -180,11 +192,11 @@ const AccountSettings = () => {
       {activeSheet === "delete" && (
         <DiscardChangesSheet
           title="Delete your account?"
-          description={`This concerns the account for ${email}. Account deletion is currently unavailable here.`}
-          confirmLabel="Delete account"
+          description={`To permanently delete ${email} and synced data, follow our verified guide at alongio.id/delete-account.`}
+          confirmLabel="Open deletion guide ↗"
           cancelLabel="Keep my account"
-          confirmDisabled
           showConfirmIcon={false}
+          onDiscard={handleOpenDeletionGuide}
           onClose={handleCloseSheet}
         />
       )}

@@ -37,7 +37,7 @@ const BillingDetail = () => {
   const isPaid = invoice?.status === "paid";
   const myFirstName = getFirstName(profile?.username, "You");
   const fullName = profile?.username?.trim() || myFirstName;
-  const email = profile?.email ?? user?.email ?? "member@alongio.app";
+  const email = profile?.email ?? user?.email ?? "member@alongio.id";
   const coverageLabel = isConnected
     ? `One Plan for Two (${myFirstName} & ${partnerFirstName})`
     : `Personal Space (${myFirstName})`;
