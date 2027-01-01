@@ -382,6 +382,7 @@ export type SparkMagicInput = {
   prompt: string;
   filters: string[];
   contextHint: string;
+  moodHint?: SparkContextMoodTag | null;
 };
 
 export type SparkMagicResult = {
@@ -403,6 +404,18 @@ export type DailySparkReflectionResult = {
   source: "gemini" | "curated" | "cached" | "disabled";
 };
 
+export type MonthlyWrappedAiInput = {
+  monthKey: string;
+  mode: SparkSpaceTab;
+};
+
+export type MonthlyWrappedAiResult = {
+  recapHeadline: string | null;
+  recapBody: string | null;
+  aiAnsweredCount?: number;
+  source: "gemini" | "curated" | "cached" | "disabled" | "empty";
+};
+
 export type SparkMagicUsage = {
   monthKey: string;
   usedCount: number;
@@ -420,6 +433,8 @@ export type MonthlyWrappedSummary = {
   diaryCount: number;
   recapHeadline: string;
   recapBody: string;
+  aiGenerated?: boolean;
+  aiAnsweredCount?: number;
   mostLovedQuestion: string | null;
   mostLovedSnippet: string | null;
   mostLovedDateLabel: string | null;

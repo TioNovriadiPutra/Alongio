@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   generateSparkMagic,
   generateSparkReflection,
+  generateSparkWrapped,
   getSparkMagicUsage,
 } from "../controllers/sparkController";
 import {
@@ -23,6 +24,12 @@ router.post(
   verifyFirebaseToken,
   requireVerifiedEmail,
   generateSparkReflection,
+);
+router.post(
+  "/wrapped",
+  verifyFirebaseToken,
+  requireVerifiedEmail,
+  generateSparkWrapped,
 );
 
 export default router;

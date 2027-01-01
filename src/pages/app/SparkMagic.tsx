@@ -25,11 +25,13 @@ import {
   ScreenHeader,
 } from "@src/components/shared";
 import { useCoupleSpace } from "@src/controllers/coupleController";
+import { useTodayDailyMood } from "@src/controllers/diaryController";
 import useSparkController, {
   useSparkMagicUsage,
   useTodayDailySpark,
 } from "@src/controllers/sparkController";
 import {
+  deriveMoodTag,
   SparkCategory,
   SparkMagicIdea,
   SparkMagicKind,
@@ -158,6 +160,7 @@ const SparkMagic = () => {
   const isShared = mode === "shared";
 
   const { partnerFirstName } = useCoupleSpace();
+  const { todayMood } = useTodayDailyMood();
   const { personalizeSparks, loadTag } = useTodayDailySpark(mode);
   const { remaining } = useSparkMagicUsage();
   const {
@@ -183,6 +186,14 @@ const SparkMagic = () => {
     if (loadTag === "weekend_free") return "Using weekend pace";
     return "Using calm week pace";
   }, [loadTag, personalizeSparks]);
+
+  // Privacy rule: in Couple mode only pass an anonymous cozy_care softening signal on heavy days; never reveal private mood.
+  const moodHint = useMemo(() => {
+    if (!personalizeSparks) return null;
+    const derived = deriveMoodTag(todayMood);
+    if (!isShared) return derived;
+    return derived === "cozy_care" ? "cozy_care" : null;
+  }, [isShared, personalizeSparks, todayMood]);
 
   const filterList = useMemo(
     () =>
@@ -242,6 +253,7 @@ const SparkMagic = () => {
           prompt: data.prompt.trim(),
           filters: selectedFilters,
           contextHint,
+          moodHint,
         },
         {
           onSuccess: (generated) => {
@@ -295,6 +307,7 @@ const SparkMagic = () => {
       generateSparkMagicService,
       isGeneratingSparkMagic,
       mode,
+      moodHint,
       remaining,
       kind,
       selectedFilters,
