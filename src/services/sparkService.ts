@@ -28,6 +28,8 @@ import {
   CreateSparkItemInput,
   DailySparkAnswer,
   DailySparkRecord,
+  DailySparkReflectionInput,
+  DailySparkReflectionResult,
   DeleteSparkItemInput,
   FREE_SPARK_MAGIC_LIMIT,
   MAX_SPARK_OPTIONS,
@@ -1782,6 +1784,67 @@ export async function generateSparkMagic(
       console.error("[sparkService] generateSparkMagic error:", error);
     }
     throw new Error(mapError(error, "Couldn't spark ideas just now."));
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+export async function generateDailySparkReflection(
+  input: DailySparkReflectionInput,
+): Promise<DailySparkReflectionResult | null> {
+  const user = firebaseAuth.currentUser;
+  if (!user) return null;
+
+  const baseUrl = process.env.EXPO_PUBLIC_UTIL_SERVICE_URL?.trim().replace(
+    /\/+$/,
+    "",
+  );
+  if (!baseUrl) return null;
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15_000);
+  try {
+    const idToken = await user.getIdToken();
+    const response = await fetch(`${baseUrl}/sparks/reflection`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(input),
+      signal: controller.signal,
+    });
+
+    const json = (await response.json().catch(() => null)) as {
+      success?: boolean;
+      data?: DailySparkReflectionResult;
+    } | null;
+
+    if (!response.ok || !json?.success || !json.data) {
+      if (__DEV__) {
+        console.log("[sparkService] generateDailySparkReflection skipped:", {
+          status: response.status,
+          mode: input.mode,
+          dateKey: input.dateKey,
+        });
+      }
+      return null;
+    }
+
+    if (__DEV__) {
+      console.log("[sparkService] generateDailySparkReflection ok:", {
+        source: json.data.source,
+        mode: input.mode,
+        dateKey: input.dateKey,
+      });
+    }
+
+    return json.data;
+  } catch (error) {
+    if (__DEV__) {
+      console.error("[sparkService] generateDailySparkReflection error:", error);
+    }
+    return null;
   } finally {
     clearTimeout(timeoutId);
   }

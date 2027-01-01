@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BackHandler, Share, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNavigation, useRoute } from "@react-navigation/native";
@@ -79,7 +79,10 @@ const DailySpark = () => {
     submitDailySparkService,
     savePendingCoupleSparkService,
     reactToDailySparkService,
+    requestDailySparkReflectionService,
+    isGeneratingReflection,
   } = useSparkController();
+  const requestedReflectionKeyRef = useRef<string | null>(null);
 
   const isPreConnection = isShared && !isConnected;
   const myName = getFirstName(profile?.username, "You");
@@ -196,6 +199,32 @@ const DailySpark = () => {
     if (myAnswerEntry) return "waiting";
     return "composer";
   }, [isCoupleUnlocked, isEditing, isPreConnection, isShared, myAnswerEntry]);
+
+  useEffect(() => {
+    if (
+      viewState !== "reveal" ||
+      !isPlus ||
+      !personalizeSparks ||
+      !dailySpark ||
+      Boolean(dailySpark.aiReflection) ||
+      isGeneratingReflection
+    ) {
+      return;
+    }
+    const requestKey = `${mode}:${todayKey}`;
+    if (requestedReflectionKeyRef.current === requestKey) return;
+    requestedReflectionKeyRef.current = requestKey;
+    requestDailySparkReflectionService({ dateKey: todayKey, mode });
+  }, [
+    dailySpark,
+    isGeneratingReflection,
+    isPlus,
+    mode,
+    personalizeSparks,
+    requestDailySparkReflectionService,
+    todayKey,
+    viewState,
+  ]);
 
   const ensureInviteCode = useCallback(async (): Promise<string | null> => {
     if (liveInviteCode) return liveInviteCode;
@@ -448,6 +477,8 @@ const DailySpark = () => {
           myReactionOnPartner={partnerAnswerEntry?.reaction ?? null}
           aiReflection={dailySpark?.aiReflection ?? null}
           isPlus={isPlus}
+          isLoadingReflection={isGeneratingReflection}
+          personalizeSparks={personalizeSparks}
           playCelebration={justUnlocked}
           bottomInset={insets.bottom}
           onReact={handleReact}

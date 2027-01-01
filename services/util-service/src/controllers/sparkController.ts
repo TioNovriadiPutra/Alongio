@@ -22,6 +22,14 @@ interface SparkMagicRequestBody {
   contextHint?: unknown;
 }
 
+interface SparkReflectionRequestBody {
+  dateKey?: unknown;
+  mode?: unknown;
+}
+
+const DATE_KEY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const reflectionInFlightKeys = new Set<string>();
+
 interface SparkMagicIdea {
   title: string;
   description: string;
@@ -486,12 +494,146 @@ const isActivePlusRecord = (
   return true;
 };
 
-async function resolveMonthlyLimitForUser(uid: string): Promise<number> {
+const buildCuratedFallbackReflection = (mode: SparkMagicMode): string =>
+  mode === "shared"
+    ? "You both put real care into the small moments you share. Consider turning one piece of this into a gentle plan or Heart Diary memory."
+    : "Taking a quiet minute to name what matters keeps your days grounded. Save this note in Heart Diary if you’d like to revisit it later.";
+
+async function callGeminiReflection(input: {
+  mode: SparkMagicMode;
+  question: string;
+  entries: { label: string; text: string }[];
+}): Promise<string> {
+  const cleanQuestion = input.question
+    .replace(/[\u0000-\u001F\u007F]/g, " ")
+    .trim()
+    .slice(0, 220);
+  const formattedEntries = input.entries
+    .map(
+      (entry) =>
+        `${entry.label}: "${entry.text
+          .replace(/[\u0000-\u001F\u007F]/g, " ")
+          .trim()
+          .slice(0, 320)}"`,
+    )
+    .join("\n");
+
+  const audience =
+    input.mode === "shared"
+      ? "two partners who just unlocked each other's Daily Spark answers"
+      : "one person who just answered their private solo Daily Spark";
+
+  const instruction = [
+    `You are Alongio's warm Spark Reflection voice for ${audience}.`,
+    `Write a gentle micro-reflection of 1 to 2 short sentences (max 210 characters total).`,
+    `Rules:`,
+    `- Be warm, human, grounded, and specific to what was written.`,
+    `- Never lecture, judge, diagnose, or give clinical/medical/legal/financial advice.`,
+    `- Never mention private moods, diaries, or anything outside the text below.`,
+    `- Optionally end with a soft, low-pressure suggestion (like keeping a moment or planning a tiny follow-up).`,
+    `Question: "${cleanQuestion}"`,
+    formattedEntries,
+    `Return ONLY valid JSON: {"reflection":"1-2 warm sentences <= 210 chars"}`,
+  ].join("\n");
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    env.gemini.model,
+  )}:generateContent`;
+
+  let response: globalThis.Response | null = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": env.gemini.apiKey,
+      },
+      signal: AbortSignal.timeout(env.gemini.timeoutMs),
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: instruction }] }],
+        generationConfig: {
+          temperature: 0.7,
+          maxOutputTokens: 300,
+          responseMimeType: "application/json",
+        },
+      }),
+    });
+    if (
+      response.ok ||
+      (response.status !== 429 && response.status !== 500 && response.status !== 503)
+    ) {
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 600));
+  }
+
+  if (!response || !response.ok) {
+    const status = response?.status ?? 0;
+    const errText = response ? await response.text().catch(() => "") : "";
+    console.error(
+      "[sparkController] Gemini reflection error:",
+      status,
+      errText.slice(0, 500),
+    );
+    throw new Error(`Gemini HTTP ${status}`);
+  }
+
+  const payload = (await response.json()) as GeminiCandidateResponse;
+  if (payload.usageMetadata) {
+    console.log("[sparkController] Gemini reflection tokens:", {
+      model: env.gemini.model,
+      totalTokens: payload.usageMetadata.totalTokenCount ?? 0,
+    });
+  }
+  const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+  if (!rawText) {
+    throw new Error("Empty Gemini reflection response");
+  }
+
+  const cleanedJson = rawText
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  let reflection = "";
+  try {
+    const parsed = JSON.parse(cleanedJson) as Record<string, unknown>;
+    if (typeof parsed.reflection === "string") {
+      reflection = parsed.reflection.replace(/\s+/g, " ").trim().slice(0, 240);
+    }
+  } catch {
+    // Fallback if model returned plain sentence text instead of JSON object.
+    if (!cleanedJson.startsWith("{") && !cleanedJson.startsWith("[")) {
+      reflection = cleanedJson
+        .replace(/^["“]|["”]$/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 240);
+    }
+  }
+  if (!reflection) {
+    throw new Error("Malformed reflection from Gemini");
+  }
+  return reflection;
+}
+
+interface UserSparkAccess {
+  isPlus: boolean;
+  activeCoupleId: string | null;
+  personalizeSparks: boolean;
+  coupleMembers: Record<string, { name?: string }>;
+}
+
+async function resolveUserAccess(uid: string): Promise<UserSparkAccess> {
   const profileSnap = await adminDb.collection("profiles").doc(uid).get();
   const profile = profileSnap.exists ? profileSnap.data() : undefined;
-  if (isActivePlusRecord(profile)) {
-    return env.gemini.plusMonthlyLimit;
-  }
+  const personalizeSparks =
+    typeof profile?.personalizeSparks === "boolean"
+      ? profile.personalizeSparks
+      : true;
+  let isPlus = isActivePlusRecord(profile);
+  let activeCoupleId: string | null = null;
+  let coupleMembers: Record<string, { name?: string }> = {};
+
   const coupleId =
     typeof profile?.coupleId === "string" ? profile.coupleId.trim() : "";
   if (coupleId) {
@@ -500,15 +642,82 @@ async function resolveMonthlyLimitForUser(uid: string): Promise<number> {
     const memberUids = Array.isArray(coupleData?.memberUids)
       ? coupleData.memberUids
       : [];
-    if (
-      coupleData?.status === "active" &&
-      memberUids.includes(uid) &&
-      isActivePlusRecord(coupleData)
-    ) {
-      return env.gemini.plusMonthlyLimit;
+    if (coupleData?.status === "active" && memberUids.includes(uid)) {
+      activeCoupleId = coupleId;
+      if (coupleData.members && typeof coupleData.members === "object") {
+        coupleMembers = coupleData.members as Record<string, { name?: string }>;
+      }
+      if (isActivePlusRecord(coupleData)) {
+        isPlus = true;
+      }
     }
   }
-  return env.gemini.freeMonthlyLimit;
+
+  return { isPlus, activeCoupleId, personalizeSparks, coupleMembers };
+}
+
+async function resolveMonthlyLimitForUser(uid: string): Promise<number> {
+  const access = await resolveUserAccess(uid);
+  return access.isPlus
+    ? env.gemini.plusMonthlyLimit
+    : env.gemini.freeMonthlyLimit;
+}
+
+async function reserveGlobalDailySlot(): Promise<{
+  allowed: boolean;
+  dateKey: string;
+}> {
+  const dateKey = toUtcDateKey();
+  const dailyRef = dailyGlobalDocRef(dateKey);
+
+  const allowed = await adminDb.runTransaction(async (tx) => {
+    const snap = await tx.get(dailyRef);
+    const rawDaily = snap.exists ? snap.data()?.usedCount : 0;
+    const prevDaily =
+      typeof rawDaily === "number" && Number.isFinite(rawDaily)
+        ? Math.max(0, Math.floor(rawDaily))
+        : 0;
+    if (prevDaily >= env.gemini.dailyGlobalCap) {
+      return false;
+    }
+    tx.set(
+      dailyRef,
+      {
+        dateKey,
+        usedCount: prevDaily + 1,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true },
+    );
+    return true;
+  });
+
+  return { allowed, dateKey };
+}
+
+async function refundGlobalDailySlot(dateKey: string): Promise<void> {
+  const dailyRef = dailyGlobalDocRef(dateKey);
+  try {
+    await adminDb.runTransaction(async (tx) => {
+      const snap = await tx.get(dailyRef);
+      if (!snap.exists) return;
+      const rawDaily = snap.data()?.usedCount;
+      const prevDaily =
+        typeof rawDaily === "number" && Number.isFinite(rawDaily)
+          ? Math.max(0, Math.floor(rawDaily))
+          : 0;
+      tx.set(
+        dailyRef,
+        {
+          usedCount: Math.max(0, prevDaily - 1),
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true },
+      );
+    });
+  } catch (refundErr) {
+    console.error("[sparkController] refundGlobalDailySlot error:", refundErr);
+  }
 }
 
 async function readServerUsage(uid: string): Promise<SparkMagicUsagePayload> {
@@ -876,5 +1085,222 @@ export async function generateSparkMagic(
     });
   } finally {
     inFlightUids.delete(uid);
+  }
+}
+
+export async function generateSparkReflection(
+  req: AuthenticatedRequest,
+  res: Response,
+) {
+  const uid = req.user?.uid;
+  if (!uid) {
+    return res.status(401).json({
+      success: false,
+      message: "Unauthorized access!",
+      data: {},
+    });
+  }
+
+  if (!env.gemini.enabled) {
+    return res.status(503).json({
+      success: false,
+      code: "SERVICE_BUSY",
+      message: "Spark reflections are temporarily paused.",
+      data: {},
+    });
+  }
+
+  const body = (req.body ?? {}) as SparkReflectionRequestBody;
+  const dateKey = typeof body.dateKey === "string" ? body.dateKey.trim() : "";
+  const mode: SparkMagicMode = body.mode === "personal" ? "personal" : "shared";
+
+  if (!DATE_KEY_REGEX.test(dateKey)) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid dateKey format.",
+      data: {},
+    });
+  }
+
+  let inFlightKey: string | null = null;
+  let reservedDateKey: string | null = null;
+
+  try {
+    const access = await resolveUserAccess(uid);
+    if (!access.personalizeSparks) {
+      return res.status(200).json({
+        success: true,
+        message: "Spark personalization is off.",
+        data: { reflection: null, source: "disabled" },
+      });
+    }
+
+    if (!access.isPlus) {
+      return res.status(403).json({
+        success: false,
+        code: "PLUS_REQUIRED",
+        message: "Spark Reflections are included with Alongio Plus.",
+        data: {},
+      });
+    }
+
+    if (mode === "shared" && !access.activeCoupleId) {
+      return res.status(400).json({
+        success: false,
+        message: "Connect with your partner to unlock shared reflections.",
+        data: {},
+      });
+    }
+
+    const dailyRef =
+      mode === "shared" && access.activeCoupleId
+        ? adminDb
+            .collection("couples")
+            .doc(access.activeCoupleId)
+            .collection("dailySparks")
+            .doc(dateKey)
+        : adminDb
+            .collection("profiles")
+            .doc(uid)
+            .collection("dailySparks")
+            .doc(dateKey);
+
+    const existingSnap = await dailyRef.get();
+    if (!existingSnap.exists) {
+      return res.status(404).json({
+        success: false,
+        message: "Daily Spark not found.",
+        data: {},
+      });
+    }
+
+    const data = existingSnap.data() as Record<string, unknown>;
+    const existingReflection =
+      typeof data.aiReflection === "string" ? data.aiReflection.trim() : "";
+    if (existingReflection) {
+      return res.status(200).json({
+        success: true,
+        message: "Spark reflection loaded.",
+        data: { reflection: existingReflection, source: "cached" },
+      });
+    }
+
+    const question =
+      typeof data.question === "string" ? data.question.trim() : "";
+    const entries: { label: string; text: string }[] = [];
+
+    if (mode === "shared") {
+      const rawAnswers =
+        data.answers && typeof data.answers === "object"
+          ? (data.answers as Record<string, Record<string, unknown>>)
+          : {};
+      Object.entries(rawAnswers).forEach(([memberUid, entry], idx) => {
+        const text = typeof entry?.text === "string" ? entry.text.trim() : "";
+        if (!text) return;
+        const memberName = access.coupleMembers[memberUid]?.name?.trim();
+        const firstName = memberName ? memberName.split(/\s+/)[0] : "";
+        entries.push({
+          label: firstName || `Partner ${idx + 1}`,
+          text,
+        });
+      });
+
+      if (!data.isRevealed || entries.length < 2) {
+        return res.status(409).json({
+          success: false,
+          code: "NOT_REVEALED",
+          message: "Both partners must answer before generating a reflection.",
+          data: {},
+        });
+      }
+    } else {
+      const answerText =
+        typeof data.answerText === "string" ? data.answerText.trim() : "";
+      if (!answerText) {
+        return res.status(409).json({
+          success: false,
+          code: "NOT_REVEALED",
+          message: "Answer today’s spark first.",
+          data: {},
+        });
+      }
+      entries.push({ label: "Answer", text: answerText });
+    }
+
+    inFlightKey = `${mode}:${mode === "shared" ? access.activeCoupleId : uid}:${dateKey}`;
+    if (reflectionInFlightKeys.has(inFlightKey)) {
+      inFlightKey = null;
+      return res.status(429).json({
+        success: false,
+        code: "IN_FLIGHT",
+        message: "Reflection is already being prepared.",
+        data: {},
+      });
+    }
+    reflectionInFlightKeys.add(inFlightKey);
+
+    let reflection: string;
+    let source: "gemini" | "curated";
+
+    if (!env.gemini.apiKey) {
+      reflection = buildCuratedFallbackReflection(mode);
+      source = "curated";
+    } else {
+      const slot = await reserveGlobalDailySlot();
+      if (!slot.allowed) {
+        return res.status(503).json({
+          success: false,
+          code: "SERVICE_BUSY",
+          message: "Spark reflections reached today's capacity.",
+          data: {},
+        });
+      }
+      reservedDateKey = slot.dateKey;
+      reflection = await callGeminiReflection({ mode, question, entries });
+      source = "gemini";
+    }
+
+    // Preserve any reflection written concurrently so both partners see one consistent note.
+    const savedReflection = await adminDb.runTransaction(async (tx) => {
+      const freshSnap = await tx.get(dailyRef);
+      const freshVal =
+        typeof freshSnap.data()?.aiReflection === "string"
+          ? (freshSnap.data()?.aiReflection as string).trim()
+          : "";
+      if (freshVal) return freshVal;
+
+      tx.set(
+        dailyRef,
+        {
+          aiReflection: reflection,
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true },
+      );
+      return reflection;
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Spark reflection ready!",
+      data: {
+        reflection: savedReflection,
+        source: savedReflection === reflection ? source : "cached",
+      },
+    });
+  } catch (error) {
+    if (reservedDateKey) {
+      await refundGlobalDailySlot(reservedDateKey);
+    }
+    console.error("[sparkController] generateSparkReflection error:", error);
+    return res.status(502).json({
+      success: false,
+      message: "Couldn't generate reflection right now.",
+      data: {},
+    });
+  } finally {
+    if (inFlightKey) {
+      reflectionInFlightKeys.delete(inFlightKey);
+    }
   }
 }

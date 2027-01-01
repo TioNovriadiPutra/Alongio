@@ -10,6 +10,8 @@ import {
   calculateSparkStreak,
   CreateSparkItemInput,
   DailySparkRecord,
+  DailySparkReflectionInput,
+  DailySparkReflectionResult,
   DeleteSparkItemInput,
   deriveLoadTag,
   deriveMoodTag,
@@ -35,6 +37,7 @@ import {
 import {
   createSparkItem,
   deleteSparkItem,
+  generateDailySparkReflection,
   generateSparkMagic,
   getDailySpark,
   getDailySparkArchive,
@@ -670,6 +673,27 @@ function useSparkController() {
     },
   });
 
+  const sparkReflectionMutation = useMutation({
+    mutationKey: ["generateDailySparkReflection"],
+    mutationFn: (
+      input: DailySparkReflectionInput,
+    ): Promise<DailySparkReflectionResult | null> =>
+      generateDailySparkReflection(input),
+    onSuccess: (result, variables) => {
+      const reflection = result?.reflection?.trim();
+      if (!reflection) return;
+      queryClient.setQueryData<DailySparkRecord | null>(
+        dailySparkKey(
+          uid,
+          activeCoupleIdRef.current,
+          variables.mode,
+          variables.dateKey,
+        ),
+        (current) => (current ? { ...current, aiReflection: reflection } : current),
+      );
+    },
+  });
+
   const guardSparkTap = (): boolean => {
     const now = Date.now();
     if (allowSparkTapAction(now)) return true;
@@ -805,6 +829,11 @@ function useSparkController() {
         onError: (err) => callbacks?.onError?.(err),
       }),
     isGeneratingSparkMagic: sparkMagicMutation.isPending,
+    requestDailySparkReflectionService: (input: DailySparkReflectionInput) => {
+      if (sparkReflectionMutation.isPending) return;
+      sparkReflectionMutation.mutate(input);
+    },
+    isGeneratingReflection: sparkReflectionMutation.isPending,
   };
 }
 

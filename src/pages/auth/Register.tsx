@@ -1,6 +1,8 @@
+import { useCallback } from "react";
 import {
   Keyboard,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   ScrollView,
   StyleSheet,
@@ -9,8 +11,14 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Path } from "react-native-svg";
 import { colors } from "@src/styles/colors";
-import { AuthHeader, Button, UITextInput } from "@src/components/shared";
+import {
+  AuthHeader,
+  Button,
+  PressableScale,
+  UITextInput,
+} from "@src/components/shared";
 import { Image } from "expo-image";
 import { useNavigation } from "@react-navigation/native";
 import { AuthNavigationProp } from "@src/utils/navigation";
@@ -18,20 +26,28 @@ import { Controller, useForm, useWatch } from "react-hook-form";
 import { Sms } from "iconsax-react-nativejs";
 import useAuthController from "@src/controllers/authController";
 import { RegisterInput } from "@src/interfaces/authInterface";
-import { useLoading } from "@src/stores/pageStore";
+import { useLoading, useToast } from "@src/stores/pageStore";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const TERMS_OF_SERVICE_URL = "https://alongio.id/terms";
+const PRIVACY_POLICY_URL = "https://alongio.id/privacy";
+
+type RegisterFormValues = RegisterInput & {
+  acknowledge_privacy: boolean;
+};
 
 const Register = () => {
   const loadingState = useLoading((state) => state.show);
+  const showToast = useToast((state) => state.showToast);
 
   const nav = useNavigation<AuthNavigationProp>();
   const insets = useSafeAreaInsets();
-  const { control, handleSubmit } = useForm<RegisterInput>({
+  const { control, handleSubmit } = useForm<RegisterFormValues>({
     defaultValues: {
       email: "",
       password: "",
       confirm_password: "",
+      acknowledge_privacy: false,
     },
   });
   const password = useWatch({
@@ -40,9 +56,24 @@ const Register = () => {
   });
   const { registerService } = useAuthController();
 
-  const onSubmit = (data: RegisterInput) => {
+  const handleOpenExternalLink = useCallback(
+    async (url: string) => {
+      try {
+        await Linking.openURL(url);
+      } catch {
+        showToast("failed", "Couldn't open link right now.");
+      }
+    },
+    [showToast],
+  );
+
+  const onSubmit = ({
+    email,
+    password: userPassword,
+    confirm_password,
+  }: RegisterFormValues) => {
     Keyboard.dismiss();
-    registerService(data);
+    registerService({ email, password: userPassword, confirm_password });
   };
 
   return (
@@ -149,6 +180,99 @@ const Register = () => {
               We’ll email you a code to verify your address.
             </Text>
           </View>
+
+          <Controller
+            control={control}
+            name="acknowledge_privacy"
+            rules={{
+              validate: (val) =>
+                val || "Please agree to the Terms & Privacy Policy to continue.",
+            }}
+            render={({ field: { value, onChange }, fieldState: { error } }) => (
+              <View style={styles.privacySection}>
+                <View style={styles.privacyRow}>
+                  <PressableScale
+                    scaleTo={0.94}
+                    haptic
+                    disabled={loadingState}
+                    onPress={() => onChange(!value)}
+                    style={styles.checkboxHitArea}
+                    accessibilityRole="checkbox"
+                    accessibilityLabel="I agree to the Terms and Privacy Policy"
+                    accessibilityState={{ checked: value }}
+                  >
+                    <View
+                      style={[
+                        styles.checkboxBox,
+                        value && styles.checkboxBoxChecked,
+                        !value && error && styles.checkboxBoxError,
+                      ]}
+                    >
+                      {value && (
+                        <View pointerEvents="none">
+                          <Svg width={14} height={12} viewBox="0 0 14 12">
+                            <Path
+                              d="M 2 6.5 L 5.2 9.7 L 11.5 2.5"
+                              fill="none"
+                              stroke={colors["ink"]}
+                              strokeWidth={2}
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </Svg>
+                        </View>
+                      )}
+                    </View>
+                  </PressableScale>
+
+                  <View style={styles.privacyCopy}>
+                    <Text
+                      style={styles.privacyLabel}
+                      onPress={() => {
+                        if (!loadingState) onChange(!value);
+                      }}
+                    >
+                      I agree to the{" "}
+                      <Text
+                        style={styles.privacyLink}
+                        onPress={() =>
+                          void handleOpenExternalLink(TERMS_OF_SERVICE_URL)
+                        }
+                        accessibilityRole="link"
+                      >
+                        Terms
+                      </Text>
+                      {" & "}
+                      <Text
+                        style={styles.privacyLink}
+                        onPress={() =>
+                          void handleOpenExternalLink(PRIVACY_POLICY_URL)
+                        }
+                        accessibilityRole="link"
+                      >
+                        Privacy Policy
+                      </Text>
+                      .
+                    </Text>
+
+                    <Text
+                      style={styles.privacyHint}
+                      onPress={() => {
+                        if (!loadingState) onChange(!value);
+                      }}
+                    >
+                      You can turn off de-identified AI personalization anytime
+                      in Me → Privacy.
+                    </Text>
+                  </View>
+                </View>
+
+                {error?.message && (
+                  <Text style={styles.privacyError}>{error.message}</Text>
+                )}
+              </View>
+            )}
+          />
         </View>
 
         <View style={styles.footer}>
@@ -237,6 +361,67 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: colors["ink"],
     lineHeight: 19,
+  },
+  privacySection: {
+    paddingTop: 2,
+    gap: 4,
+  },
+  privacyRow: {
+    minHeight: 48,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 2,
+  },
+  checkboxHitArea: {
+    width: 32,
+    minHeight: 44,
+    paddingTop: 1,
+    alignItems: "flex-start",
+    justifyContent: "flex-start",
+  },
+  checkboxBox: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderColor: colors["ink"],
+    backgroundColor: colors["cream"],
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  checkboxBoxChecked: {
+    backgroundColor: colors["green"],
+  },
+  checkboxBoxError: {
+    borderColor: colors["pink"],
+  },
+  privacyCopy: {
+    flex: 1,
+    gap: 3,
+  },
+  privacyLabel: {
+    fontFamily: "DMRegular",
+    fontSize: 14,
+    lineHeight: 19,
+    color: colors["ink"],
+  },
+  privacyLink: {
+    fontFamily: "DMBold",
+    textDecorationLine: "underline",
+    color: colors["ink"],
+  },
+  privacyHint: {
+    fontFamily: "DMRegular",
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors["muted"],
+  },
+  privacyError: {
+    paddingLeft: 34,
+    fontFamily: "DMRegular",
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors["pink"],
   },
   footer: {
     paddingTop: 24,

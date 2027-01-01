@@ -28,7 +28,7 @@ const BillingInvoicePreview = () => {
   const isPaid = invoice?.status === "paid";
   const myFirstName = getFirstName(profile?.username, "You");
   const fullName = profile?.username?.trim() || myFirstName;
-  const email = profile?.email ?? user?.email ?? "member@alongio.app";
+  const email = profile?.email ?? user?.email ?? "member@alongio.id";
   const spaceSummary = isConnected
     ? `Couple Space: ${myFirstName} & ${partnerFirstName} (One Plan for Two)`
     : `Personal Space: ${myFirstName}`;
@@ -273,7 +273,7 @@ const BillingInvoicePreview = () => {
                   Thank you for making little moments together.
                 </Text>
               </View>
-              <Text style={styles.footerMeta}>alongio.app · Page 1 of 1</Text>
+              <Text style={styles.footerMeta}>alongio.id · Page 1 of 1</Text>
             </View>
           </View>
         </View>

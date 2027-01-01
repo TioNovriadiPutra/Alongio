@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { Linking, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Path, Rect } from "react-native-svg";
 import {
@@ -7,10 +7,17 @@ import {
   Profile2User,
   ShieldTick,
 } from "iconsax-react-nativejs";
-import { ScreenHeader, ToggleSwitch } from "@src/components/shared";
+import {
+  PressableScale,
+  ScreenHeader,
+  ToggleSwitch,
+} from "@src/components/shared";
 import useProfileController from "@src/controllers/profileController";
 import { useAuthStore } from "@src/stores/authStore";
+import { useToast } from "@src/stores/pageStore";
 import { colors } from "@src/styles/colors";
+
+const PRIVACY_POLICY_URL = "https://alongio.id/privacy";
 
 const PRIVACY_CARDS = [
   {
@@ -37,7 +44,7 @@ const PRIVACY_CARDS = [
   {
     key: "data",
     title: "Your data stays yours",
-    copy: "Your account and space data are only used to run Alongio and are never sold to third parties.",
+    copy: "Your data runs Alongio and is never sold to advertisers. Only de-identified mood and pace patterns help improve our emotional well-being AI when opted in.",
     surface: colors["indigo"],
     Icon: InfoCircle,
   },
@@ -51,6 +58,7 @@ const PrivacySettings = () => {
   const savedPersonalizeSparks = useAuthStore(
     (state) => state.profile?.personalizeSparks,
   );
+  const showToast = useToast((state) => state.showToast);
 
   const insets = useSafeAreaInsets();
   const { updatePersonalizeSparksService, isUpdatingPersonalizeSparks } =
@@ -69,6 +77,14 @@ const PrivacySettings = () => {
     personalizeSparks,
     updatePersonalizeSparksService,
   ]);
+
+  const handleOpenPrivacyPolicy = useCallback(async () => {
+    try {
+      await Linking.openURL(PRIVACY_POLICY_URL);
+    } catch {
+      showToast("failed", "Couldn't open link right now.");
+    }
+  }, [showToast]);
 
   useEffect(() => {
     if (typeof savedPersonalizeSparks === "boolean") {
@@ -201,19 +217,38 @@ const PrivacySettings = () => {
           </View>
 
           <View style={styles.toggleCopy}>
-            <Text style={styles.toggleTitle}>Personalize Sparks</Text>
+            <Text style={styles.toggleTitle}>Personalize & improve AI</Text>
             <Text style={styles.toggleSubtitle}>
-              Use my mood & planner pace
+              Use mood & planner pace to personalize sparks and improve Alongio’s
+              emotional well-being AI (de-identified).
             </Text>
           </View>
 
           <ToggleSwitch
             value={personalizeSparks}
             disabled={isUpdatingPersonalizeSparks}
-            label="Personalize Sparks"
+            label="Personalize & improve AI"
             onToggle={handleTogglePersonalizeSparks}
           />
         </View>
+
+        <PressableScale
+          scaleTo={0.98}
+          haptic
+          style={styles.policyButton}
+          onPress={handleOpenPrivacyPolicy}
+          accessibilityRole="link"
+          accessibilityLabel="Read full Privacy Policy"
+        >
+          <Text style={styles.policyButtonText}>
+            Read full Privacy Policy ↗
+          </Text>
+        </PressableScale>
+
+        <Text style={styles.aiDisclaimer}>
+          Alongio’s AI features support everyday reflection and are not a
+          substitute for licensed psychological or medical care.
+        </Text>
       </ScrollView>
     </View>
   );
@@ -309,5 +344,30 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 17,
     color: colors["muted"],
+  },
+  policyButton: {
+    minHeight: 52,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors["ink"],
+    backgroundColor: colors["cream"],
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  policyButtonText: {
+    fontFamily: "SpaceBold",
+    fontSize: 15,
+    lineHeight: 20,
+    letterSpacing: -0.25,
+    color: colors["ink"],
+  },
+  aiDisclaimer: {
+    fontFamily: "DMRegular",
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors["muted"],
+    paddingHorizontal: 4,
   },
 });

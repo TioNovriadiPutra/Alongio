@@ -190,6 +190,8 @@ export async function login(body: LoginInput): Promise<ResType<LoginDTO>> {
   }
 }
 
+const PRIVACY_POLICY_VERSION = "2026-12";
+
 export async function register(
   body: RegisterInput,
 ): Promise<ResType<RegisterDTO>> {
@@ -207,6 +209,27 @@ export async function register(
     );
 
     const { uid, email } = response.user;
+
+    // Best-effort consent audit record; never block signup/OTP if offline or delayed.
+    try {
+      await withNetworkTimeout(
+        setDoc(
+          doc(firebaseDb, "profiles", uid),
+          {
+            email: email ?? trimmedEmail,
+            privacyPolicyAcceptedAt: serverTimestamp(),
+            privacyPolicyVersion: PRIVACY_POLICY_VERSION,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true },
+        ),
+      );
+    } catch (consentError) {
+      if (__DEV__) {
+        console.warn("[authService] register privacy consent save failed:", consentError);
+      }
+    }
+
     const token = await response.user.getIdToken();
     const url = `${process.env.EXPO_PUBLIC_API_URL}/auth/send-otp`;
 

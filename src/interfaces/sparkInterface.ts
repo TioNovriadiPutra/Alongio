@@ -393,6 +393,16 @@ export type SparkMagicResult = {
   usage?: SparkMagicUsage;
 };
 
+export type DailySparkReflectionInput = {
+  dateKey: string;
+  mode: SparkSpaceTab;
+};
+
+export type DailySparkReflectionResult = {
+  reflection: string | null;
+  source: "gemini" | "curated" | "cached" | "disabled";
+};
+
 export type SparkMagicUsage = {
   monthKey: string;
   usedCount: number;

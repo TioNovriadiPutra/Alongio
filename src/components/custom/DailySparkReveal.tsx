@@ -23,6 +23,8 @@ type DailySparkRevealProps = {
   myReactionOnPartner: string | null;
   aiReflection: string | null;
   isPlus?: boolean;
+  isLoadingReflection?: boolean;
+  personalizeSparks?: boolean;
   playCelebration: boolean;
   isReacting?: boolean;
   bottomInset: number;
@@ -44,6 +46,8 @@ const DailySparkReveal = ({
   myReactionOnPartner,
   aiReflection,
   isPlus = false,
+  isLoadingReflection = false,
+  personalizeSparks = true,
   playCelebration,
   isReacting = false,
   bottomInset,
@@ -236,62 +240,65 @@ const DailySparkReveal = ({
         </View>
       )}
 
-      {aiReflection &&
-        (isPlus ? (
-          <View style={styles.reflectionCard}>
-            <View style={styles.reflectionHeader}>
-              <View style={styles.reflectionTitleRow}>
-                <View pointerEvents="none">
-                  <Svg width={13} height={13} viewBox="0 0 18 18">
-                    <Path
-                      d="M9 1 Q9.6 7.8 17 9 Q9.6 10.2 9 17 Q8.4 10.2 1 9 Q8.4 7.8 9 1 Z"
-                      fill={colors["ink"]}
-                    />
-                  </Svg>
+      {isPlus
+        ? (Boolean(aiReflection) || isLoadingReflection) && (
+            <View style={styles.reflectionCard}>
+              <View style={styles.reflectionHeader}>
+                <View style={styles.reflectionTitleRow}>
+                  <View pointerEvents="none">
+                    <Svg width={13} height={13} viewBox="0 0 18 18">
+                      <Path
+                        d="M9 1 Q9.6 7.8 17 9 Q9.6 10.2 9 17 Q8.4 10.2 1 9 Q8.4 7.8 9 1 Z"
+                        fill={colors["ink"]}
+                      />
+                    </Svg>
+                  </View>
+                  <Text style={styles.reflectionEyebrow}>SPARK REFLECTION</Text>
                 </View>
-                <Text style={styles.reflectionEyebrow}>SPARK REFLECTION</Text>
-              </View>
 
-              <View style={styles.plusBadge}>
-                <Text style={styles.plusText}>PLUS</Text>
-              </View>
-            </View>
-
-            <Text style={styles.reflectionBody}>{aiReflection}</Text>
-          </View>
-        ) : (
-          <PressableScale
-            scaleTo={0.98}
-            haptic
-            style={styles.reflectionCard}
-            onPress={onOpenPlus}
-            accessibilityRole="button"
-            accessibilityLabel="Spark Reflection, unlock warm daily insights with Alongio Plus"
-          >
-            <View style={styles.reflectionHeader}>
-              <View style={styles.reflectionTitleRow}>
-                <View pointerEvents="none">
-                  <Svg width={13} height={13} viewBox="0 0 18 18">
-                    <Path
-                      d="M9 1 Q9.6 7.8 17 9 Q9.6 10.2 9 17 Q8.4 10.2 1 9 Q8.4 7.8 9 1 Z"
-                      fill={colors["ink"]}
-                    />
-                  </Svg>
+                <View style={styles.plusBadge}>
+                  <Text style={styles.plusText}>PLUS</Text>
                 </View>
-                <Text style={styles.reflectionEyebrow}>SPARK REFLECTION</Text>
               </View>
 
-              <View style={styles.plusBadge}>
-                <Text style={styles.plusText}>PLUS</Text>
-              </View>
+              <Text style={styles.reflectionBody}>
+                {aiReflection || "Reflecting softly on your spark..."}
+              </Text>
             </View>
+          )
+        : personalizeSparks && (
+            <PressableScale
+              scaleTo={0.98}
+              haptic
+              style={styles.reflectionCard}
+              onPress={onOpenPlus}
+              accessibilityRole="button"
+              accessibilityLabel="Spark Reflection, unlock warm daily insights with Alongio Plus"
+            >
+              <View style={styles.reflectionHeader}>
+                <View style={styles.reflectionTitleRow}>
+                  <View pointerEvents="none">
+                    <Svg width={13} height={13} viewBox="0 0 18 18">
+                      <Path
+                        d="M9 1 Q9.6 7.8 17 9 Q9.6 10.2 9 17 Q8.4 10.2 1 9 Q8.4 7.8 9 1 Z"
+                        fill={colors["ink"]}
+                      />
+                    </Svg>
+                  </View>
+                  <Text style={styles.reflectionEyebrow}>SPARK REFLECTION</Text>
+                </View>
 
-            <Text style={styles.reflectionBody}>
-              Unlock warm daily micro-reflections tailored to your spark in
-              Alongio Plus.
-            </Text>
-          </PressableScale>
-        ))}
+                <View style={styles.plusBadge}>
+                  <Text style={styles.plusText}>PLUS</Text>
+                </View>
+              </View>
+
+              <Text style={styles.reflectionBody}>
+                Unlock warm daily micro-reflections tailored to your spark in
+                Alongio Plus.
+              </Text>
+            </PressableScale>
+          )}
 
       <View style={styles.actions}>
         <PressableScale

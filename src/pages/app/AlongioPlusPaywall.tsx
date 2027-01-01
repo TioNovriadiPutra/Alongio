@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { Linking, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useIsFocused, useNavigation, useRoute } from "@react-navigation/native";
 import Svg, { Path } from "react-native-svg";
@@ -14,6 +14,7 @@ import {
   PLUS_SPARK_STAR_PATH,
   PlusPlanPeriod,
 } from "@src/interfaces/plusInterface";
+import { useToast } from "@src/stores/pageStore";
 import { colors } from "@src/styles/colors";
 import {
   AlongioPlusPaywallRouteProp,
@@ -21,9 +22,12 @@ import {
 } from "@src/utils/navigation";
 
 const PAYWALL_HERO_LOTTIE = require("@src/assets/animations/plus-paywall-hero.json");
+const TERMS_OF_SERVICE_URL = "https://alongio.id/terms";
 
 const AlongioPlusPaywall = () => {
   const [selectedPlan, setSelectedPlan] = useState<PlusPlanPeriod>("yearly");
+
+  const showToast = useToast((state) => state.showToast);
 
   const nav = useNavigation<AppNavigationProp>();
   const route = useRoute<AlongioPlusPaywallRouteProp>();
@@ -82,9 +86,13 @@ const AlongioPlusPaywall = () => {
     nav.navigate("PrivacySettings");
   }, [nav]);
 
-  const handleOpenTerms = useCallback(() => {
-    nav.navigate("AboutAlongio");
-  }, [nav]);
+  const handleOpenTerms = useCallback(async () => {
+    try {
+      await Linking.openURL(TERMS_OF_SERVICE_URL);
+    } catch {
+      showToast("failed", "Couldn't open link right now.");
+    }
+  }, [showToast]);
 
   const handleSubscribe = useCallback(() => {
     if (isMutatingPlus || isPurchaseBlocked) return;
