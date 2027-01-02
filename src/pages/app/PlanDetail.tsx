@@ -18,6 +18,7 @@ import {
   ArrowLeft,
   Calendar,
   Clock,
+  Heart,
   Lock,
   Notification,
   Profile2User,
@@ -90,6 +91,17 @@ const PlanDetail = () => {
   const handleEdit = () => {
     if (!task) return;
     nav.navigate("EditPlan", { id: task.id });
+  };
+
+  const handleSaveToDiary = () => {
+    if (!task) return;
+    nav.navigate("AddDiaryEntry", {
+      prefill: {
+        title: task.title,
+        story: task.notes || "",
+        visibility: task.visibility,
+      },
+    });
   };
 
   const handleToggleComplete = () => {
@@ -261,6 +273,20 @@ const PlanDetail = () => {
           { paddingBottom: Math.max(insets.bottom, 16) + 8 },
         ]}
       >
+        {isCompleted && (
+          <PressableScale
+            scaleTo={0.97}
+            haptic
+            style={styles.diaryCta}
+            onPress={handleSaveToDiary}
+            accessibilityRole="button"
+            accessibilityLabel="Save memory to Heart Diary"
+          >
+            <Heart size={18} color={colors["pink"]} variant="Bold" />
+            <Text style={styles.diaryCtaLabel}>Save memory to Heart Diary</Text>
+          </PressableScale>
+        )}
+
         <PressableScale
           scaleTo={0.97}
           disabled={isSyncing}
@@ -463,7 +489,23 @@ const styles = StyleSheet.create({
   footer: {
     paddingHorizontal: 20,
     paddingTop: 12,
+    gap: 10,
     backgroundColor: colors["cream"],
+  },
+  diaryCta: {
+    width: "100%",
+    height: 56,
+    borderRadius: 24,
+    backgroundColor: colors["ink"],
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  diaryCtaLabel: {
+    fontFamily: "DMBold",
+    fontSize: 15,
+    color: colors["cream"],
   },
   actionCta: {
     width: "100%",

@@ -20,6 +20,7 @@ interface SparkMagicRequestBody {
   prompt?: unknown;
   filters?: unknown;
   contextHint?: unknown;
+  moodHint?: unknown;
 }
 
 interface SparkReflectionRequestBody {
@@ -27,8 +28,23 @@ interface SparkReflectionRequestBody {
   mode?: unknown;
 }
 
+interface SparkWrappedRequestBody {
+  monthKey?: unknown;
+  mode?: unknown;
+}
+
 const DATE_KEY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const MONTH_KEY_REGEX = /^\d{4}-\d{2}$/;
 const reflectionInFlightKeys = new Set<string>();
+const wrappedInFlightKeys = new Set<string>();
+
+const MOOD_TONE_HINTS: Record<string, string> = {
+  cozy_care:
+    "Soften toward gentle, low-pressure recharge (never mention or reference any private mood in your output)",
+  playful: "Lean lighthearted and playful",
+  reflective: "Lean warm, tender, and unhurried",
+  warm: "Keep it warm and grounded",
+};
 
 interface SparkMagicIdea {
   title: string;
@@ -129,10 +145,16 @@ const buildCuratedFallbackIdeas = (
   mode: SparkMagicMode,
   filters: string[],
   prompt: string,
+  moodHint?: string,
 ): SparkMagicIdea[] => {
   const lower = `${prompt} ${filters.join(" ")}`.toLowerCase();
-  const isAtHome = lower.includes("home") || lower.includes("rain");
-  const isOut = lower.includes("out") || lower.includes("adventure");
+  const isAtHome =
+    lower.includes("home") ||
+    lower.includes("rain") ||
+    moodHint === "cozy_care";
+  const isOut =
+    moodHint !== "cozy_care" &&
+    (lower.includes("out") || lower.includes("adventure"));
 
   if (mode === "personal") {
     if (isAtHome) {
@@ -290,6 +312,7 @@ async function callGemini(
   prompt: string,
   filters: string[],
   contextHint: string,
+  moodHint?: string,
 ): Promise<{
   outOfScope?: boolean;
   refusal?: string;
@@ -303,6 +326,11 @@ async function callGemini(
     mode === "shared"
       ? "a couple looking for warm, realistic, low-pressure quality time"
       : "one person looking for gentle, restorative solo me-time";
+
+  const toneLine =
+    contextHint !== "Personalize off" && moodHint && MOOD_TONE_HINTS[moodHint]
+      ? `Tone hint: ${MOOD_TONE_HINTS[moodHint]}`
+      : null;
 
   const scopeRules = [
     `STRICT SCOPE GUARD:`,
@@ -320,6 +348,7 @@ async function callGemini(
           `User mood/note: "${prompt || "Something warm and realistic"}"`,
           `Optional filters: ${filters.length > 0 ? filters.join(", ") : "none"}`,
           `Rhythm hint: ${contextHint || "calm pace"}`,
+          ...(toneLine ? [toneLine] : []),
           `Return ONLY valid JSON with shape: {"outOfScope":false,"ideas":[{"title":"<=44 chars","description":"1 concise warm sentence <=120 chars","category":"Little Date|Cozy Home|Adventure|Me-Time|Dream Someday|Little Talk","duration":"e.g. 45 min or 60–90 min"}]}.`,
         ].join("\n")
       : [
@@ -329,6 +358,7 @@ async function callGemini(
           `User note: "${prompt || "A cozy check-in question"}"`,
           `Optional filters: ${filters.length > 0 ? filters.join(", ") : "none"}`,
           `Rhythm hint: ${contextHint || "calm pace"}`,
+          ...(toneLine ? [toneLine] : []),
           `Return ONLY valid JSON with shape: {"outOfScope":false,"question":"1 clear question <=130 chars","subtitle":"1 gentle short prompt hint <=90 chars"}.`,
         ].join("\n");
 
@@ -969,6 +999,13 @@ export async function generateSparkMagic(
     const contextHint = ALLOWED_CONTEXT_HINTS.has(rawContextHint)
       ? rawContextHint
       : "Using calm week pace";
+    const rawMoodHint =
+      typeof body.moodHint === "string" ? body.moodHint.trim() : "";
+    const moodHint =
+      contextHint !== "Personalize off" &&
+      Object.prototype.hasOwnProperty.call(MOOD_TONE_HINTS, rawMoodHint)
+        ? rawMoodHint
+        : undefined;
     const filters = Array.isArray(body.filters)
       ? body.filters
           .filter(
@@ -1031,7 +1068,7 @@ export async function generateSparkMagic(
           data: {
             kind,
             source: "curated",
-            ideas: buildCuratedFallbackIdeas(mode, filters, prompt),
+            ideas: buildCuratedFallbackIdeas(mode, filters, prompt, moodHint),
             usage: reservation.usage,
           },
         });
@@ -1049,7 +1086,14 @@ export async function generateSparkMagic(
       });
     }
 
-    const aiResult = await callGemini(kind, mode, prompt, filters, contextHint);
+    const aiResult = await callGemini(
+      kind,
+      mode,
+      prompt,
+      filters,
+      contextHint,
+      moodHint,
+    );
     if (aiResult?.outOfScope) {
       await refundQuotaSlots(uid, reservedMonthKey, reservedDateKey);
       reservedMonthKey = null;
@@ -1301,6 +1345,373 @@ export async function generateSparkReflection(
   } finally {
     if (inFlightKey) {
       reflectionInFlightKeys.delete(inFlightKey);
+    }
+  }
+}
+
+const WRAPPED_MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+] as const;
+
+async function callGeminiWrapped(input: {
+  mode: SparkMagicMode;
+  monthName: string;
+  answeredCount: number;
+  completedSparksCount: number;
+  plannedCount: number;
+  diaryCount: number;
+  sampleQuestions: string[];
+}): Promise<{ recapHeadline: string; recapBody: string }> {
+  const audience =
+    input.mode === "shared"
+      ? "a couple looking back on their shared month in Alongio"
+      : "one person looking back on their solo month in Alongio";
+
+  const topics =
+    input.sampleQuestions.length > 0
+      ? input.sampleQuestions
+          .slice(0, 4)
+          .map((q) => `- "${q.replace(/[\u0000-\u001F\u007F]/g, " ").trim().slice(0, 120)}"`)
+          .join("\n")
+      : "- Everyday warm check-ins";
+
+  const instruction = [
+    `You are Alongio's Monthly Spark Wrapped storyteller for ${audience}.`,
+    `Write a warm, human monthly story recap based ONLY on the facts below.`,
+    `Rules:`,
+    `- recapHeadline: 1 short warm title (<= 64 characters, ends with a period).`,
+    `- recapBody: 1 to 2 gentle sentences (<= 220 characters) celebrating consistency without guilt or hype.`,
+    `- Never lecture, diagnose, exaggerate, or mention private moods/diaries.`,
+    `Month: ${input.monthName}`,
+    `Daily Sparks answered: ${input.answeredCount}`,
+    `Spark ideas completed: ${input.completedSparksCount}`,
+    `Sparks planned in Tiny Planner: ${input.plannedCount}`,
+    `Memories saved in Heart Diary: ${input.diaryCount}`,
+    `Sample prompts they reflected on:\n${topics}`,
+    `Return ONLY valid JSON: {"recapHeadline":"<=64 chars","recapBody":"<=220 chars"}`,
+  ].join("\n");
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    env.gemini.model,
+  )}:generateContent`;
+
+  let response: globalThis.Response | null = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": env.gemini.apiKey,
+      },
+      signal: AbortSignal.timeout(env.gemini.timeoutMs),
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: instruction }] }],
+        generationConfig: {
+          temperature: 0.75,
+          maxOutputTokens: 320,
+          responseMimeType: "application/json",
+        },
+      }),
+    });
+    if (
+      response.ok ||
+      (response.status !== 429 && response.status !== 500 && response.status !== 503)
+    ) {
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 600));
+  }
+
+  if (!response || !response.ok) {
+    const status = response?.status ?? 0;
+    const errText = response ? await response.text().catch(() => "") : "";
+    console.error(
+      "[sparkController] Gemini wrapped error:",
+      status,
+      errText.slice(0, 500),
+    );
+    throw new Error(`Gemini HTTP ${status}`);
+  }
+
+  const payload = (await response.json()) as GeminiCandidateResponse;
+  if (payload.usageMetadata) {
+    console.log("[sparkController] Gemini wrapped tokens:", {
+      model: env.gemini.model,
+      totalTokens: payload.usageMetadata.totalTokenCount ?? 0,
+    });
+  }
+  const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+  if (!rawText) {
+    throw new Error("Empty Gemini wrapped response");
+  }
+
+  const cleanedJson = rawText
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  const parsed = JSON.parse(cleanedJson) as Record<string, unknown>;
+  const recapHeadline =
+    typeof parsed.recapHeadline === "string"
+      ? parsed.recapHeadline.replace(/\s+/g, " ").trim().slice(0, 80)
+      : "";
+  const recapBody =
+    typeof parsed.recapBody === "string"
+      ? parsed.recapBody.replace(/\s+/g, " ").trim().slice(0, 260)
+      : "";
+
+  if (!recapHeadline || !recapBody) {
+    throw new Error("Malformed wrapped recap from Gemini");
+  }
+  return { recapHeadline, recapBody };
+}
+
+export async function generateSparkWrapped(
+  req: AuthenticatedRequest,
+  res: Response,
+) {
+  const uid = req.user?.uid;
+  if (!uid) {
+    return res.status(401).json({
+      success: false,
+      message: "Unauthorized access!",
+      data: {},
+    });
+  }
+
+  if (!env.gemini.enabled) {
+    return res.status(503).json({
+      success: false,
+      code: "SERVICE_BUSY",
+      message: "Monthly Wrapped AI is temporarily paused.",
+      data: {},
+    });
+  }
+
+  const body = (req.body ?? {}) as SparkWrappedRequestBody;
+  const monthKey = typeof body.monthKey === "string" ? body.monthKey.trim() : "";
+  const mode: SparkMagicMode = body.mode === "personal" ? "personal" : "shared";
+
+  if (!MONTH_KEY_REGEX.test(monthKey)) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid monthKey format.",
+      data: {},
+    });
+  }
+
+  let inFlightKey: string | null = null;
+  let reservedDateKey: string | null = null;
+
+  try {
+    const access = await resolveUserAccess(uid);
+    if (!access.personalizeSparks) {
+      return res.status(200).json({
+        success: true,
+        message: "Spark personalization is off.",
+        data: { recapHeadline: null, recapBody: null, source: "disabled" },
+      });
+    }
+
+    if (!access.isPlus) {
+      return res.status(403).json({
+        success: false,
+        code: "PLUS_REQUIRED",
+        message: "AI Monthly Wrapped recaps are included with Alongio Plus.",
+        data: {},
+      });
+    }
+
+    if (mode === "shared" && !access.activeCoupleId) {
+      return res.status(400).json({
+        success: false,
+        message: "Connect with your partner to unlock shared Wrapped.",
+        data: {},
+      });
+    }
+
+    const scopeRef =
+      mode === "shared" && access.activeCoupleId
+        ? adminDb.collection("couples").doc(access.activeCoupleId)
+        : adminDb.collection("profiles").doc(uid);
+
+    const recapRef = scopeRef.collection("monthlyRecaps").doc(monthKey);
+    const [recapSnap, dailySnap, itemsSnap] = await Promise.all([
+      recapRef.get(),
+      scopeRef
+        .collection("dailySparks")
+        .orderBy("updatedAt", "desc")
+        .limit(45)
+        .get(),
+      scopeRef.collection("sparkItems").get(),
+    ]);
+
+    const monthQuestions: string[] = [];
+    let answeredCount = 0;
+    let dailyDiaryCount = 0;
+    dailySnap.docs.forEach((docSnap) => {
+      if (!docSnap.id.startsWith(monthKey)) return;
+      const d = docSnap.data() as Record<string, unknown>;
+      const hasAnswer =
+        mode === "personal"
+          ? typeof d.answerText === "string" && d.answerText.trim().length > 0
+          : Boolean(d.isRevealed) &&
+            d.answers &&
+            typeof d.answers === "object" &&
+            Object.keys(d.answers as Record<string, unknown>).length > 0;
+      if (!hasAnswer) return;
+      answeredCount += 1;
+      if (typeof d.savedToDiaryId === "string" && d.savedToDiaryId) {
+        dailyDiaryCount += 1;
+      }
+      if (typeof d.question === "string" && d.question.trim()) {
+        monthQuestions.push(d.question.trim());
+      }
+    });
+
+    if (answeredCount === 0) {
+      return res.status(200).json({
+        success: true,
+        message: "No answered sparks for this month yet.",
+        data: { recapHeadline: null, recapBody: null, source: "empty" },
+      });
+    }
+
+    const existingRecap = recapSnap.exists
+      ? (recapSnap.data() as Record<string, unknown>)
+      : null;
+    if (
+      existingRecap?.aiGenerated === true &&
+      existingRecap.aiAnsweredCount === answeredCount &&
+      typeof existingRecap.recapHeadline === "string" &&
+      existingRecap.recapHeadline.trim() &&
+      typeof existingRecap.recapBody === "string" &&
+      existingRecap.recapBody.trim()
+    ) {
+      return res.status(200).json({
+        success: true,
+        message: "Monthly Wrapped recap loaded.",
+        data: {
+          recapHeadline: existingRecap.recapHeadline.trim(),
+          recapBody: existingRecap.recapBody.trim(),
+          aiAnsweredCount: answeredCount,
+          source: "cached",
+        },
+      });
+    }
+
+    let completedSparksCount = 0;
+    let plannedCount = 0;
+    let itemDiaryCount = 0;
+    itemsSnap.docs.forEach((docSnap) => {
+      const d = docSnap.data() as Record<string, unknown>;
+      if (d.status === "done") completedSparksCount += 1;
+      if (d.status === "planned" || Boolean(d.linkedTaskId)) plannedCount += 1;
+      if (Boolean(d.linkedDiaryId)) itemDiaryCount += 1;
+    });
+
+    inFlightKey = `${mode}:${mode === "shared" ? access.activeCoupleId : uid}:${monthKey}`;
+    if (wrappedInFlightKeys.has(inFlightKey)) {
+      inFlightKey = null;
+      return res.status(429).json({
+        success: false,
+        code: "IN_FLIGHT",
+        message: "Monthly recap is already being prepared.",
+        data: {},
+      });
+    }
+    wrappedInFlightKeys.add(inFlightKey);
+
+    const monthNum = Number(monthKey.split("-")[1]) || 1;
+    const monthName = WRAPPED_MONTH_NAMES[monthNum - 1] ?? "This month";
+
+    let generated: { recapHeadline: string; recapBody: string };
+    let source: "gemini" | "curated";
+
+    if (!env.gemini.apiKey) {
+      generated = {
+        recapHeadline:
+          mode === "shared"
+            ? `${monthName}, built out of small shared moments.`
+            : `${monthName}, shaped by your own calm rhythm.`,
+        recapBody: `You showed up for ${answeredCount} Daily ${
+          answeredCount === 1 ? "Spark" : "Sparks"
+        }${
+          completedSparksCount > 0
+            ? ` and completed ${completedSparksCount} spark ${
+                completedSparksCount === 1 ? "idea" : "ideas"
+              }`
+            : ""
+        } — steady, unhurried care that adds up quietly.`,
+      };
+      source = "curated";
+    } else {
+      const slot = await reserveGlobalDailySlot();
+      if (!slot.allowed) {
+        return res.status(503).json({
+          success: false,
+          code: "SERVICE_BUSY",
+          message: "Monthly Wrapped AI reached today's capacity.",
+          data: {},
+        });
+      }
+      reservedDateKey = slot.dateKey;
+      generated = await callGeminiWrapped({
+        mode,
+        monthName,
+        answeredCount,
+        completedSparksCount,
+        plannedCount,
+        diaryCount: itemDiaryCount + dailyDiaryCount,
+        sampleQuestions: monthQuestions,
+      });
+      source = "gemini";
+    }
+
+    await recapRef.set(
+      {
+        recapHeadline: generated.recapHeadline,
+        recapBody: generated.recapBody,
+        aiGenerated: true,
+        aiAnsweredCount: answeredCount,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true },
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Monthly Wrapped recap ready!",
+      data: {
+        recapHeadline: generated.recapHeadline,
+        recapBody: generated.recapBody,
+        aiAnsweredCount: answeredCount,
+        source,
+      },
+    });
+  } catch (error) {
+    if (reservedDateKey) {
+      await refundGlobalDailySlot(reservedDateKey);
+    }
+    console.error("[sparkController] generateSparkWrapped error:", error);
+    return res.status(502).json({
+      success: false,
+      message: "Couldn't generate Monthly Wrapped right now.",
+      data: {},
+    });
+  } finally {
+    if (inFlightKey) {
+      wrappedInFlightKeys.delete(inFlightKey);
     }
   }
 }

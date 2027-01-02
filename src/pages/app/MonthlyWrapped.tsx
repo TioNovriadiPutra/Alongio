@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Share, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNavigation, useRoute } from "@react-navigation/native";
@@ -9,7 +9,9 @@ import { PressableScale } from "@src/components/shared";
 import { SparksSkeleton, SparksStateCard } from "@src/components/custom";
 import { useCoupleSpace } from "@src/controllers/coupleController";
 import { useAlongioPlus } from "@src/controllers/plusController";
-import { useMonthlyWrapped } from "@src/controllers/sparkController";
+import useSparkController, {
+  useMonthlyWrapped,
+} from "@src/controllers/sparkController";
 import { getFirstName } from "@src/interfaces/coupleInterface";
 import { useAuthStore } from "@src/stores/authStore";
 import { colors } from "@src/styles/colors";
@@ -24,6 +26,9 @@ const MonthlyWrapped = () => {
   const [slideIndex, setSlideIndex] = useState(0);
 
   const profile = useAuthStore((state) => state.profile);
+  const personalizeSparks = useAuthStore(
+    (state) => state.profile?.personalizeSparks ?? true,
+  );
 
   const nav = useNavigation<AppNavigationProp>();
   const route = useRoute<MonthlyWrappedRouteProp>();
@@ -35,6 +40,9 @@ const MonthlyWrapped = () => {
   const { partnerFirstName, isConnected } = useCoupleSpace();
   const { isPlus } = useAlongioPlus();
   const { summary, isLoading, isError, refetch } = useMonthlyWrapped(mode);
+  const { requestMonthlyWrappedAiService, isGeneratingWrappedAi } =
+    useSparkController();
+  const requestedWrappedKeyRef = useRef<string | null>(null);
 
   const myName = getFirstName(profile?.username, "You");
 
@@ -82,6 +90,33 @@ const MonthlyWrapped = () => {
   const handleOpenPlus = useCallback(() => {
     nav.navigate("AlongioPlusPaywall");
   }, [nav]);
+
+  useEffect(() => {
+    if (
+      !isPlus ||
+      !personalizeSparks ||
+      !summary ||
+      summary.answeredCount <= 0 ||
+      summary.aiGenerated ||
+      isGeneratingWrappedAi
+    ) {
+      return;
+    }
+    const reqKey = `${mode}:${summary.monthKey}:${summary.answeredCount}`;
+    if (requestedWrappedKeyRef.current === reqKey) return;
+    requestedWrappedKeyRef.current = reqKey;
+    requestMonthlyWrappedAiService({
+      monthKey: summary.monthKey,
+      mode,
+    });
+  }, [
+    isGeneratingWrappedAi,
+    isPlus,
+    mode,
+    personalizeSparks,
+    requestMonthlyWrappedAiService,
+    summary,
+  ]);
 
   const bgColor = slideIndex === 0 ? colors["green"] : colors["pink"];
 

@@ -33,6 +33,8 @@ import {
   DeleteSparkItemInput,
   FREE_SPARK_MAGIC_LIMIT,
   MAX_SPARK_OPTIONS,
+  MonthlyWrappedAiInput,
+  MonthlyWrappedAiResult,
   MonthlyWrappedSummary,
   PendingCoupleSpark,
   ReactToDailySparkInput,
@@ -1944,10 +1946,15 @@ export async function getMonthlyWrappedSummary(
       mode === "shared" && coupleId
         ? coupleSparkItemsCollection(coupleId)
         : userSparkItemsCollection(user.uid);
+    const recapRef =
+      mode === "shared" && coupleId
+        ? doc(firebaseDb, "couples", coupleId, "monthlyRecaps", monthKey)
+        : doc(firebaseDb, "profiles", user.uid, "monthlyRecaps", monthKey);
 
-    const [dailySnap, itemsSnap] = await Promise.all([
+    const [dailySnap, itemsSnap, recapSnap] = await Promise.all([
       getDocs(query(dailyCol, orderBy("updatedAt", "desc"), limit(45))),
       getDocs(itemsCol),
+      getDoc(recapRef).catch(() => null),
     ]);
 
     const monthDaily: DailySparkRecord[] = [];
@@ -2052,6 +2059,25 @@ export async function getMonthlyWrappedSummary(
           }, and showing up with a ${topVibe.toLowerCase()} rhythm even during busy days.`
         : `Answer a few Daily Sparks and save favorite ideas this ${monthTitleCase} — your monthly story cards will fill up automatically as you go.`;
 
+    const existingRecap =
+      recapSnap && recapSnap.exists()
+        ? (recapSnap.data() as Record<string, unknown>)
+        : null;
+    const hasFreshAiRecap =
+      existingRecap?.aiGenerated === true &&
+      existingRecap.aiAnsweredCount === monthDaily.length &&
+      typeof existingRecap.recapHeadline === "string" &&
+      existingRecap.recapHeadline.trim().length > 0 &&
+      typeof existingRecap.recapBody === "string" &&
+      existingRecap.recapBody.trim().length > 0;
+
+    const finalHeadline = hasFreshAiRecap
+      ? (existingRecap.recapHeadline as string).trim()
+      : recapHeadline;
+    const finalBody = hasFreshAiRecap
+      ? (existingRecap.recapBody as string).trim()
+      : recapBody;
+
     const summary: MonthlyWrappedSummary = {
       monthKey,
       monthLabel,
@@ -2061,21 +2087,35 @@ export async function getMonthlyWrappedSummary(
       topVibe,
       plannedCount,
       diaryCount,
-      recapHeadline,
-      recapBody,
+      recapHeadline: finalHeadline,
+      recapBody: finalBody,
+      aiGenerated: hasFreshAiRecap,
+      aiAnsweredCount: hasFreshAiRecap ? monthDaily.length : undefined,
       mostLovedQuestion: highlightSpark?.question ?? null,
       mostLovedSnippet,
       mostLovedDateLabel,
     };
 
-    // Best-effort cache in monthlyRecaps/{monthKey}
-    const recapRef =
-      mode === "shared" && coupleId
-        ? doc(firebaseDb, "couples", coupleId, "monthlyRecaps", monthKey)
-        : doc(firebaseDb, "profiles", user.uid, "monthlyRecaps", monthKey);
+    // Best-effort cache in monthlyRecaps/{monthKey} without clobbering AI recap fields.
     void setDoc(
       recapRef,
-      { ...summary, updatedAt: serverTimestamp() },
+      {
+        monthKey: summary.monthKey,
+        monthLabel: summary.monthLabel,
+        answeredCount: summary.answeredCount,
+        completedSparksCount: summary.completedSparksCount,
+        longestStreak: summary.longestStreak,
+        topVibe: summary.topVibe,
+        plannedCount: summary.plannedCount,
+        diaryCount: summary.diaryCount,
+        mostLovedQuestion: summary.mostLovedQuestion,
+        mostLovedSnippet: summary.mostLovedSnippet,
+        mostLovedDateLabel: summary.mostLovedDateLabel,
+        ...(hasFreshAiRecap
+          ? {}
+          : { recapHeadline: summary.recapHeadline, recapBody: summary.recapBody }),
+        updatedAt: serverTimestamp(),
+      },
       { merge: true },
     ).catch(() => null);
 
@@ -2084,6 +2124,7 @@ export async function getMonthlyWrappedSummary(
         mode,
         monthKey,
         answered: summary.answeredCount,
+        aiGenerated: hasFreshAiRecap,
       });
     }
 
@@ -2093,5 +2134,69 @@ export async function getMonthlyWrappedSummary(
       console.error("[sparkService] getMonthlyWrappedSummary error:", error);
     }
     throw new Error(mapError(error, "Couldn't load your Monthly Wrapped."));
+  }
+}
+
+export async function generateMonthlyWrappedNarrative(
+  input: MonthlyWrappedAiInput,
+): Promise<MonthlyWrappedAiResult | null> {
+  const user = firebaseAuth.currentUser;
+  if (!user) return null;
+
+  const baseUrl = process.env.EXPO_PUBLIC_UTIL_SERVICE_URL?.trim().replace(
+    /\/+$/,
+    "",
+  );
+  if (!baseUrl) return null;
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15_000);
+  try {
+    const idToken = await user.getIdToken();
+    const response = await fetch(`${baseUrl}/sparks/wrapped`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(input),
+      signal: controller.signal,
+    });
+
+    const json = (await response.json().catch(() => null)) as {
+      success?: boolean;
+      data?: MonthlyWrappedAiResult;
+    } | null;
+
+    if (!response.ok || !json?.success || !json.data) {
+      if (__DEV__) {
+        console.log("[sparkService] generateMonthlyWrappedNarrative skipped:", {
+          status: response.status,
+          mode: input.mode,
+          monthKey: input.monthKey,
+        });
+      }
+      return null;
+    }
+
+    if (__DEV__) {
+      console.log("[sparkService] generateMonthlyWrappedNarrative ok:", {
+        source: json.data.source,
+        mode: input.mode,
+        monthKey: input.monthKey,
+      });
+    }
+
+    return json.data;
+  } catch (error) {
+    if (__DEV__) {
+      console.error(
+        "[sparkService] generateMonthlyWrappedNarrative error:",
+        error,
+      );
+    }
+    return null;
+  } finally {
+    clearTimeout(timeoutId);
   }
 }

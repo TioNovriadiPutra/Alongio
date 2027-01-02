@@ -15,6 +15,8 @@ import {
   DeleteSparkItemInput,
   deriveLoadTag,
   deriveMoodTag,
+  MonthlyWrappedAiInput,
+  MonthlyWrappedAiResult,
   MonthlyWrappedSummary,
   PendingCoupleSpark,
   ReactToDailySparkInput,
@@ -38,6 +40,7 @@ import {
   createSparkItem,
   deleteSparkItem,
   generateDailySparkReflection,
+  generateMonthlyWrappedNarrative,
   generateSparkMagic,
   getDailySpark,
   getDailySparkArchive,
@@ -694,6 +697,37 @@ function useSparkController() {
     },
   });
 
+  const sparkWrappedMutation = useMutation({
+    mutationKey: ["generateMonthlyWrappedNarrative"],
+    mutationFn: (
+      input: MonthlyWrappedAiInput,
+    ): Promise<MonthlyWrappedAiResult | null> =>
+      generateMonthlyWrappedNarrative(input),
+    onSuccess: (result, variables) => {
+      const headline = result?.recapHeadline?.trim();
+      const body = result?.recapBody?.trim();
+      if (!headline || !body) return;
+      queryClient.setQueryData<MonthlyWrappedSummary | null>(
+        monthlyWrappedKey(
+          uid,
+          activeCoupleIdRef.current,
+          variables.mode,
+          variables.monthKey,
+        ),
+        (current) =>
+          current
+            ? {
+                ...current,
+                recapHeadline: headline,
+                recapBody: body,
+                aiGenerated: true,
+                aiAnsweredCount: result?.aiAnsweredCount ?? current.answeredCount,
+              }
+            : current,
+      );
+    },
+  });
+
   const guardSparkTap = (): boolean => {
     const now = Date.now();
     if (allowSparkTapAction(now)) return true;
@@ -834,6 +868,11 @@ function useSparkController() {
       sparkReflectionMutation.mutate(input);
     },
     isGeneratingReflection: sparkReflectionMutation.isPending,
+    requestMonthlyWrappedAiService: (input: MonthlyWrappedAiInput) => {
+      if (sparkWrappedMutation.isPending) return;
+      sparkWrappedMutation.mutate(input);
+    },
+    isGeneratingWrappedAi: sparkWrappedMutation.isPending,
   };
 }
 
